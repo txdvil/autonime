@@ -27,6 +27,8 @@ class AutoImport {
 			'email'         => 0,
 			'custom_season' => 'WINTER',
 			'custom_year'   => (int) gmdate( 'Y' ),
+			'cov_from'      => 2015,
+			'cov_to'        => 0,
 		);
 	}
 
@@ -78,6 +80,7 @@ class AutoImport {
 		add_action( 'admin_post_autonime_auto_save', array( $this, 'handle_save' ) );
 		add_action( 'admin_post_autonime_auto_run', array( $this, 'handle_run' ) );
 		add_action( 'admin_post_autonime_auto_reset_seen', array( $this, 'handle_reset_seen' ) );
+		add_action( 'admin_post_autonime_coverage_refresh', array( $this, 'handle_coverage_refresh' ) );
 		add_action( 'admin_notices', array( $this, 'admin_notice' ) );
 		add_action( 'pre_get_posts', array( $this, 'filter_auto_drafts' ) );
 	}
@@ -369,6 +372,8 @@ class AutoImport {
 			'exclude_adult' => empty( $in['exclude_adult'] ) ? 0 : 1,
 			'email'         => empty( $in['email'] ) ? 0 : 1,
 			'custom_season' => ( isset( $in['custom_season'] ) && array_key_exists( $in['custom_season'], self::season_labels() ) ) ? $in['custom_season'] : 'WINTER',
+			'cov_from'      => (int) self::get_settings()['cov_from'],
+			'cov_to'        => (int) self::get_settings()['cov_to'],
 			'custom_year'   => ( isset( $in['custom_year'] ) && in_array( (int) $in['custom_year'], self::year_options(), true ) ) ? (int) $in['custom_year'] : (int) current_time( 'Y' ),
 		);
 		update_option( self::OPT, $s );
@@ -406,6 +411,206 @@ class AutoImport {
 		delete_option( self::OPT_SEEN );
 		wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&reset=1' ) );
 		exit;
+	}
+
+	/* ---------------- Kelengkapan per musim & tahun ---------------- */
+
+	const OPT_COVERAGE = 'autonime_coverage';
+
+	public static function coverage_years() {
+		$s    = self::get_settings();
+		$max  = (int) current_time( 'Y' ) + 1;
+		$to   = (int) $s['cov_to'] ? min( (int) $s['cov_to'], $max ) : $max;
+		$from = max( 1970, min( (int) $s['cov_from'], $to ) );
+		return range( $to, $from );
+	}
+
+	/** Jumlah anime per musim di AniList untuk satu tahun (1 request, 4 musim sekaligus) */
+	public static function coverage_fetch_year( $year ) {
+		$s = self::get_settings();
+		$formats = array_values( array_intersect( (array) $s['formats'], array_keys( self::format_labels() ) ) );
+		$parts = array();
+		foreach ( array( 'WINTER', 'SPRING', 'SUMMER', 'FALL' ) as $season ) {
+			$parts[] = strtolower( $season ) . ': Page(perPage: 1) { pageInfo { total } media(type: ANIME, season: ' . $season . ', seasonYear: $y, format_in: $f, isAdult: $a) { id } }';
+		}
+		$query = 'query ($y: Int, $f: [MediaFormat], $a: Boolean) { ' . implode( ' ', $parts ) . ' }';
+		$vars  = array( 'y' => (int) $year, 'f' => $formats ? $formats : null, 'a' => ! empty( $s['exclude_adult'] ) ? false : null );
+		$data  = Anilist::request( $query, $vars );
+		if ( ! $data ) {
+			return null;
+		}
+		$out = array();
+		foreach ( array( 'WINTER', 'SPRING', 'SUMMER', 'FALL' ) as $season ) {
+			$k = strtolower( $season );
+			$out[ $season ] = isset( $data->$k->pageInfo->total ) ? (int) $data->$k->pageInfo->total : 0;
+		}
+		return $out;
+	}
+
+	/** Jumlah anime musim itu yang sudah ada di website (semua status kecuali sampah) */
+	public static function coverage_wp_count( $season, $year ) {
+		$s   = self::get_settings();
+		$map = array( 'WINTER' => 'Musim Dingin', 'SPRING' => 'Musim Semi', 'SUMMER' => 'Musim Panas', 'FALL' => 'Musim Gugur' );
+		$fmt = array( 'TV' => 'TV Show', 'TV_SHORT' => 'TV Short', 'MOVIE' => 'Movie', 'ONA' => 'ONA', 'OVA' => 'OVA', 'SPECIAL' => 'Special', 'MUSIC' => 'Music' );
+		$tax_season = get_option( 'anime_season' ) ? get_option( 'anime_season' ) : 'musim';
+		$tax_year   = get_option( 'anime_year' ) ? get_option( 'anime_year' ) : 'anime_year';
+		$tax_format = get_option( 'anime_format' ) ? get_option( 'anime_format' ) : 'format';
+		$tq = array(
+			'relation' => 'AND',
+			array( 'taxonomy' => $tax_season, 'field' => 'name', 'terms' => $map[ $season ] ),
+			array( 'taxonomy' => $tax_year, 'field' => 'name', 'terms' => (string) $year ),
+		);
+		$formats = array_intersect_key( $fmt, array_flip( (array) $s['formats'] ) );
+		if ( $formats ) {
+			$tq[] = array( 'taxonomy' => $tax_format, 'field' => 'name', 'terms' => array_values( $formats ) );
+		}
+		$q = new \WP_Query( array(
+			'post_type'      => get_option( 'ani_post_type' ) ? get_option( 'ani_post_type' ) : 'anime',
+			'post_status'    => array( 'publish', 'draft', 'pending', 'future', 'private' ),
+			'tax_query'      => $tq,
+			'fields'         => 'ids',
+			'posts_per_page' => 1,
+		) );
+		return (int) $q->found_posts;
+	}
+
+	public function handle_coverage_refresh() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( 'not authorized' );
+		}
+		check_admin_referer( 'autonime_coverage_refresh' );
+		if ( function_exists( 'set_time_limit' ) ) {
+			@set_time_limit( 300 );
+		}
+		$in   = wp_unslash( $_POST );
+		$s    = self::get_settings();
+		$from = isset( $in['cov_from'] ) ? (int) $in['cov_from'] : (int) $s['cov_from'];
+		$to   = isset( $in['cov_to'] ) ? (int) $in['cov_to'] : (int) $s['cov_to'];
+		$s['cov_from'] = max( 1970, min( $from, (int) current_time( 'Y' ) + 1 ) );
+		$s['cov_to']   = $to > 0 ? max( $s['cov_from'], min( $to, (int) current_time( 'Y' ) + 1 ) ) : 0;
+		update_option( self::OPT, $s );
+
+		$cov   = get_option( self::OPT_COVERAGE, array() );
+		$cov   = is_array( $cov ) ? $cov : array();
+		$only  = isset( $in['year'] ) ? (int) $in['year'] : 0;
+		$years = $only ? array( $only ) : self::coverage_years();
+		$done  = 0;
+		$err   = '';
+		foreach ( $years as $i => $y ) {
+			if ( $done >= 15 ) {
+				break; // maksimal 15 tahun per klik supaya tidak kena limit AniList / timeout
+			}
+			if ( $i > 0 ) {
+				sleep( 2 );
+			}
+			$r = self::coverage_fetch_year( $y );
+			if ( null === $r ) {
+				$err = Anilist::$last_error;
+				break;
+			}
+			$cov[ $y ] = array( 'seasons' => $r, 'time' => current_time( 'mysql' ) );
+			$done++;
+		}
+		update_option( self::OPT_COVERAGE, $cov, false );
+		wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&cov=' . $done . ( $err ? '&cov_err=' . rawurlencode( $err ) : '' ) . '#kelengkapan' ) );
+		exit;
+	}
+
+	private function render_coverage() {
+		$s     = self::get_settings();
+		$cov   = get_option( self::OPT_COVERAGE, array() );
+		$cov   = is_array( $cov ) ? $cov : array();
+		$years = self::coverage_years();
+		$cur   = Anilist::season( 0 );
+		$names = array( 'WINTER' => 'Winter', 'SPRING' => 'Spring', 'SUMMER' => 'Summer', 'FALL' => 'Fall' );
+		$fmt_labels = array_intersect_key( self::format_labels(), array_flip( (array) $s['formats'] ) );
+		$sum_t = 0; $sum_i = 0;
+		$rows  = array();
+		foreach ( $years as $y ) {
+			$yr = array( 'year' => $y, 'seasons' => array(), 't' => null, 'i' => 0, 'time' => isset( $cov[ $y ]['time'] ) ? $cov[ $y ]['time'] : '' );
+			foreach ( array( 'WINTER', 'SPRING', 'SUMMER', 'FALL' ) as $se ) {
+				$t = isset( $cov[ $y ]['seasons'][ $se ] ) ? (int) $cov[ $y ]['seasons'][ $se ] : null;
+				$i = self::coverage_wp_count( $se, $y );
+				$yr['seasons'][ $se ] = array( 't' => $t, 'i' => $i );
+				$yr['i'] += $i;
+				if ( null !== $t ) {
+					$yr['t'] = (int) $yr['t'] + $t;
+				}
+			}
+			if ( null !== $yr['t'] ) {
+				$sum_t += $yr['t'];
+				$sum_i += $yr['i'];
+			}
+			$rows[] = $yr;
+		}
+		$bar = function ( $i, $t ) {
+			if ( null === $t ) {
+				return '<span style="color:#8c8f94">–</span>';
+			}
+			$pct = $t > 0 ? min( 100, round( $i / $t * 100 ) ) : 100;
+			$col = $pct >= 90 ? '#00a32a' : ( $pct >= 50 ? '#dba617' : '#d63638' );
+			return '<div style="display:flex;align-items:center;gap:8px"><div style="flex:1;min-width:80px;height:8px;background:#f0f0f1;border-radius:4px;overflow:hidden"><div style="width:' . $pct . '%;height:100%;background:' . $col . '"></div></div><span style="min-width:36px;text-align:right">' . $pct . '%</span></div>';
+		};
+		?>
+		<h2 id="kelengkapan">Kelengkapan per musim &amp; tahun</h2>
+		<?php if ( isset( $_GET['cov'] ) ) : ?>
+			<div class="notice notice-<?php echo ! empty( $_GET['cov_err'] ) ? 'warning' : 'success'; ?> is-dismissible"><p><?php echo (int) $_GET['cov']; ?> tahun diperbarui dari AniList.<?php if ( ! empty( $_GET['cov_err'] ) ) { echo ' Berhenti: ' . esc_html( wp_unslash( $_GET['cov_err'] ) ) . '. Klik lagi beberapa menit kemudian untuk melanjutkan.'; } ?></p></div>
+		<?php endif; ?>
+		<p>Jumlah anime di AniList dihitung dengan filter yang sama dengan Auto Import: format <strong><?php echo esc_html( $fmt_labels ? implode( ', ', $fmt_labels ) : 'semua' ); ?></strong><?php echo ! empty( $s['exclude_adult'] ) ? ', tanpa anime 18+' : ''; ?>. "Sudah ada" menghitung anime di website (terbit maupun draft) dengan musim, tahun, dan format yang sama.</p>
+		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
+			<input type="hidden" name="action" value="autonime_coverage_refresh">
+			<?php wp_nonce_field( 'autonime_coverage_refresh' ); ?>
+			<label>Dari tahun <input type="number" name="cov_from" value="<?php echo (int) $s['cov_from']; ?>" min="1970" max="<?php echo (int) current_time( 'Y' ) + 1; ?>" class="small-text"></label>
+			<label>sampai <input type="number" name="cov_to" value="<?php echo (int) $s['cov_to'] ? (int) $s['cov_to'] : ''; ?>" placeholder="<?php echo (int) current_time( 'Y' ) + 1; ?>" min="1970" max="<?php echo (int) current_time( 'Y' ) + 1; ?>" class="small-text"></label>
+			<?php submit_button( 'Perbarui data dari AniList', 'secondary', 'submit', false, array( 'onclick' => "this.value='Mengambil data, mohon tunggu...';" ) ); ?>
+			<span class="description">Maksimal 15 tahun per klik (sekitar 30 detik). Data AniList disimpan; angka "Sudah ada" selalu terbaru.</span>
+		</form>
+
+		<table class="widefat striped" style="max-width:1100px">
+			<thead><tr><th style="width:170px">Tahun / Musim</th><th style="width:110px">Di AniList</th><th style="width:110px">Sudah ada</th><th style="width:110px">Kurang</th><th>Kelengkapan</th><th style="width:150px">Aksi</th></tr></thead>
+			<tbody>
+			<tr style="background:#f6f7f7"><th>Total (<?php echo esc_html( min( $years ) . '–' . max( $years ) ); ?>)</th><th><?php echo $sum_t ? number_format_i18n( $sum_t ) : '–'; ?></th><th><?php echo number_format_i18n( $sum_i ); ?></th><th><?php echo $sum_t ? number_format_i18n( max( 0, $sum_t - $sum_i ) ) : '–'; ?></th><td><?php echo $sum_t ? $bar( $sum_i, $sum_t ) : '–'; ?></td><td></td></tr>
+			<?php foreach ( $rows as $r ) : $miss = null === $r['t'] ? null : max( 0, $r['t'] - $r['i'] ); ?>
+				<tr style="border-top:2px solid #c3c4c7">
+					<th><strong style="font-size:14px"><?php echo (int) $r['year']; ?></strong></th>
+					<td><strong><?php echo null === $r['t'] ? '<span style="color:#8c8f94">belum dihitung</span>' : number_format_i18n( $r['t'] ); ?></strong></td>
+					<td><strong><?php echo number_format_i18n( $r['i'] ); ?></strong></td>
+					<td><strong style="color:<?php echo $miss ? '#d63638' : '#00a32a'; ?>"><?php echo null === $miss ? '–' : number_format_i18n( $miss ); ?></strong></td>
+					<td><?php echo $bar( $r['i'], $r['t'] ); ?></td>
+					<td>
+						<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin:0">
+							<input type="hidden" name="action" value="autonime_coverage_refresh"><input type="hidden" name="year" value="<?php echo (int) $r['year']; ?>">
+							<?php wp_nonce_field( 'autonime_coverage_refresh' ); ?>
+							<button type="submit" class="button-link" title="<?php echo $r['time'] ? esc_attr( 'Data AniList: ' . $r['time'] ) : ''; ?>">Hitung ulang <?php echo (int) $r['year']; ?></button>
+						</form>
+					</td>
+				</tr>
+				<?php foreach ( $r['seasons'] as $se => $c ) : $m = null === $c['t'] ? null : max( 0, $c['t'] - $c['i'] ); $is_cur = ( $se === $cur['season'] && (int) $r['year'] === (int) $cur['year'] ); ?>
+				<tr>
+					<td style="padding-left:28px"><?php echo esc_html( $names[ $se ] . ' ' . $r['year'] ); ?><?php if ( $is_cur ) : ?> <span style="background:#00a32a;color:#fff;border-radius:3px;padding:1px 6px;font-size:11px">musim ini</span><?php endif; ?></td>
+					<td><?php echo null === $c['t'] ? '–' : number_format_i18n( $c['t'] ); ?></td>
+					<td><?php echo number_format_i18n( $c['i'] ); ?></td>
+					<td style="color:<?php echo $m ? '#d63638' : '#00a32a'; ?>"><?php echo null === $m ? '–' : number_format_i18n( $m ); ?></td>
+					<td><?php echo $bar( $c['i'], $c['t'] ); ?></td>
+					<td>
+						<?php if ( $m ) : ?>
+						<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin:0">
+							<input type="hidden" name="action" value="autonime_auto_run">
+							<input type="hidden" name="run_season" value="<?php echo esc_attr( $se ); ?>">
+							<input type="hidden" name="run_year" value="<?php echo (int) $r['year']; ?>">
+							<input type="hidden" name="run_max" value="<?php echo (int) min( 10, $m ); ?>">
+							<?php wp_nonce_field( 'autonime_auto_run' ); ?>
+							<button type="submit" class="button button-small" onclick="this.textContent='Menarik...';">Tarik <?php echo (int) min( 10, $m ); ?> anime</button>
+						</form>
+						<?php endif; ?>
+					</td>
+				</tr>
+				<?php endforeach; ?>
+			<?php endforeach; ?>
+			</tbody>
+		</table>
+		<p class="description" style="max-width:1100px">Catatan: angka AniList bisa berbeda tipis karena data AniList terus diperbarui. Anime yang pernah ditarik lalu draft-nya dihapus tidak ditarik ulang (lihat "Anime yang sudah pernah diproses"), jadi bisa tetap terhitung "kurang".</p>
+		<?php
 	}
 
 	public function render_page() {
@@ -572,6 +777,8 @@ class AutoImport {
 				<?php endforeach; endif; ?>
 				</tbody>
 			</table>
+
+			<?php $this->render_coverage(); ?>
 
 			<h2>Anime yang sudah pernah diproses</h2>
 			<p><?php echo is_array( $seen ) ? count( $seen ) : 0; ?> ID AniList tersimpan. Anime yang sudah pernah ditarik tidak akan ditarik ulang, termasuk kalau draft-nya sudah Anda hapus.</p>
