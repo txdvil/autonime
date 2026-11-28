@@ -8,11 +8,8 @@ Plugin memeriksa rilis terbaru di repo ini (`Update URI` di header plugin). Seti
 
 ## Cara merilis versi baru
 
-1. Ubah versi di `autonime.php` (baris `Version:` dan `PXA_VERSION`), mis. `2.0.1`.
-2. Commit, lalu buat tag yang sama dan push:
-   ```bash
-   git commit -am "Rilis 2.0.1"
-   git tag v2.0.1
-   git push && git push --tags
-   ```
-3. GitHub Actions membuat `autonime.zip` dan rilis `v2.0.1`. Situs akan melihatnya dalam ±6 jam, atau langsung lewat tautan **Cek update** di halaman Plugins.
+1. Naikkan versi di `autonime.php` (baris `Version:` dan `PXA_VERSION`), mis. `2.0.1`.
+2. Commit dan push ke branch `main`.
+3. GitHub Actions otomatis membuat tag `v2.0.1` dan rilis berisi `autonime.zip`. Situs akan melihatnya dalam ±6 jam, atau langsung lewat tautan **Cek update** di halaman Plugins.
+
+Push tanpa menaikkan versi tidak membuat rilis baru.

@@ -1,11 +1,12 @@
-# Membuat rilis otomatis setiap ada tag baru (mis. v2.0.1).
-# WordPress di situs akan melihat rilis ini dan menawarkan update.
+# Rilis otomatis: setiap ada perubahan di branch main, kalau versi di autonime.php
+# belum pernah dirilis, Actions membuat tag vX.Y.Z + rilis berisi autonime.zip.
+# Situs WordPress akan melihat rilis ini dan menawarkan update.
 name: Rilis plugin
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -15,26 +16,40 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Cek versi di autonime.php sama dengan tag
+      - name: Baca versi
+        id: v
         run: |
-          TAG="${GITHUB_REF_NAME#v}"
-          HEADER=$(grep -m1 -E '^Version:' autonime.php | awk '{print $2}')
+          HEADER=$(grep -m1 -E '^Version:' autonime.php | awk '{print $2}' | tr -d '\r')
           CONST=$(grep -m1 "PXA_VERSION'" autonime.php | sed -E "s/.*'PXA_VERSION', '([^']+)'.*/\1/")
-          echo "tag=$TAG header=$HEADER const=$CONST"
-          if [ "$TAG" != "$HEADER" ] || [ "$TAG" != "$CONST" ]; then
-            echo "::error::Versi di autonime.php ($HEADER / $CONST) tidak sama dengan tag ($TAG)"
+          echo "header=$HEADER const=$CONST"
+          if [ "$HEADER" != "$CONST" ]; then
+            echo "::error::Version: ($HEADER) dan PXA_VERSION ($CONST) di autonime.php tidak sama"
             exit 1
+          fi
+          echo "version=$HEADER" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$HEADER" >/dev/null; then
+            echo "Versi $HEADER sudah pernah dirilis, lewati."
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Buat autonime.zip
+        if: steps.v.outputs.new == 'true'
         run: |
           mkdir -p build/autonime
-          rsync -a --exclude '.git' --exclude '.github' --exclude 'build' --exclude 'README.md' ./ build/autonime/
+          rsync -a --exclude '.git' --exclude '.github' --exclude 'build' --exclude 'README.md' --exclude '.gitignore' ./ build/autonime/
           cd build && zip -qr ../autonime.zip autonime
 
       - name: Terbitkan rilis
+        if: steps.v.outputs.new == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.v.outputs.version }}
+          name: Autonime ${{ steps.v.outputs.version }}
+          target_commitish: ${{ github.sha }}
           files: autonime.zip
           generate_release_notes: true
