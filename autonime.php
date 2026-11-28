@@ -3,7 +3,7 @@
 Plugin Name: Automatic Import Anime
 Plugin URI: https://github.com/txdvil/autonime
 Description: Automatic Import Anime dari AniList, dengan Auto Import terjadwal (hasil masuk sebagai Draft).
-Version: 2.1.0
+Version: 2.1.1
 Requires PHP: 7.4
 Update URI: https://github.com/txdvil/autonime
 Author: Pexa Framework Team
@@ -30,7 +30,7 @@ if ( !function_exists( 'add_action' ) ) {
 	exit;
 }
 
-define( 'PXA_VERSION', '2.1.0' );
+define( 'PXA_VERSION', '2.1.1' );
 define( 'PXA_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PXA_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'PXA_PLUGIN', plugin_basename( __FILE__ ) );

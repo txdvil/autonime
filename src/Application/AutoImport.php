@@ -425,26 +425,79 @@ class AutoImport {
 		return range( $to, $from );
 	}
 
-	/** Jumlah anime per musim di AniList untuk satu tahun (1 request, 4 musim sekaligus) */
-	public static function coverage_fetch_year( $year ) {
+	/**
+	 * Daftar ID AniList untuk satu musim (dihitung pasti dengan membaca semua halaman).
+	 * Catatan: pageInfo.total dari AniList tidak akurat (sering mentok 5000), jadi tidak dipakai.
+	 * Satu request mengambil sampai 3 halaman x 50 anime sekaligus.
+	 */
+	public static function coverage_fetch_season( $season, $year ) {
 		$s = self::get_settings();
 		$formats = array_values( array_intersect( (array) $s['formats'], array_keys( self::format_labels() ) ) );
-		$parts = array();
-		foreach ( array( 'WINTER', 'SPRING', 'SUMMER', 'FALL' ) as $season ) {
-			$parts[] = strtolower( $season ) . ': Page(perPage: 1) { pageInfo { total } media(type: ANIME, season: ' . $season . ', seasonYear: $y, format_in: $f, isAdult: $a) { id } }';
+		$ids  = array();
+		$page = 1;
+		for ( $round = 0; $round < 6; $round++ ) {
+			$parts = array();
+			for ( $k = 0; $k < 3; $k++ ) {
+				$parts[] = 'p' . $k . ': Page(page: ' . ( $page + $k ) . ', perPage: 50) { pageInfo { hasNextPage } media(type: ANIME, season: ' . $season . ', seasonYear: $y, format_in: $f, isAdult: $a, sort: ID) { id } }';
+			}
+			$query = 'query ($y: Int, $f: [MediaFormat], $a: Boolean) { ' . implode( ' ', $parts ) . ' }';
+			$vars  = array( 'y' => (int) $year, 'f' => $formats ? $formats : null, 'a' => ! empty( $s['exclude_adult'] ) ? false : null );
+			if ( $round > 0 ) {
+				sleep( 2 );
+			}
+			$data = Anilist::request( $query, $vars );
+			if ( ! $data ) {
+				return null;
+			}
+			$more = false;
+			for ( $k = 0; $k < 3; $k++ ) {
+				$pk = 'p' . $k;
+				if ( empty( $data->$pk ) ) {
+					continue;
+				}
+				foreach ( (array) $data->$pk->media as $m ) {
+					$ids[] = (int) $m->id;
+				}
+				$more = ! empty( $data->$pk->pageInfo->hasNextPage );
+			}
+			if ( ! $more ) {
+				break;
+			}
+			$page += 3;
 		}
-		$query = 'query ($y: Int, $f: [MediaFormat], $a: Boolean) { ' . implode( ' ', $parts ) . ' }';
-		$vars  = array( 'y' => (int) $year, 'f' => $formats ? $formats : null, 'a' => ! empty( $s['exclude_adult'] ) ? false : null );
-		$data  = Anilist::request( $query, $vars );
-		if ( ! $data ) {
-			return null;
-		}
+		return array_values( array_unique( $ids ) );
+	}
+
+	/** Empat musim satu tahun: [ 'WINTER' => [id,...], ... ] */
+	public static function coverage_fetch_year( $year ) {
 		$out = array();
-		foreach ( array( 'WINTER', 'SPRING', 'SUMMER', 'FALL' ) as $season ) {
-			$k = strtolower( $season );
-			$out[ $season ] = isset( $data->$k->pageInfo->total ) ? (int) $data->$k->pageInfo->total : 0;
+		foreach ( array( 'WINTER', 'SPRING', 'SUMMER', 'FALL' ) as $i => $season ) {
+			if ( $i > 0 ) {
+				sleep( 2 );
+			}
+			$ids = self::coverage_fetch_season( $season, $year );
+			if ( null === $ids ) {
+				return null;
+			}
+			$out[ $season ] = $ids;
 		}
 		return $out;
+	}
+
+	/** Semua ID AniList yang sudah ada di website (terbit, draft, dll; bukan sampah) */
+	public static function wp_anilist_ids() {
+		static $ids = null;
+		if ( null !== $ids ) {
+			return $ids;
+		}
+		global $wpdb;
+		$pt = get_option( 'ani_post_type' ) ? get_option( 'ani_post_type' ) : 'anime';
+		$col = $wpdb->get_col( $wpdb->prepare(
+			"SELECT DISTINCT m.meta_value FROM {$wpdb->postmeta} m JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE m.meta_key = 'animeID' AND p.post_type = %s AND p.post_status NOT IN ('trash','auto-draft','inherit')",
+			$pt
+		) );
+		$ids = array_flip( array_map( 'intval', $col ) );
+		return $ids;
 	}
 
 	/** Jumlah anime musim itu yang sudah ada di website (semua status kecuali sampah) */
@@ -494,11 +547,19 @@ class AutoImport {
 		$cov   = is_array( $cov ) ? $cov : array();
 		$only  = isset( $in['year'] ) ? (int) $in['year'] : 0;
 		$years = $only ? array( $only ) : self::coverage_years();
+		if ( ! $only ) {
+			// dahulukan tahun yang belum pernah dihitung (atau masih format lama), lalu yang datanya paling lama
+			usort( $years, function ( $a, $b ) use ( $cov ) {
+				$ta = self::coverage_ok( $cov, $a ) ? $cov[ $a ]['time'] : '';
+				$tb = self::coverage_ok( $cov, $b ) ? $cov[ $b ]['time'] : '';
+				return strcmp( $ta, $tb );
+			} );
+		}
 		$done  = 0;
 		$err   = '';
 		foreach ( $years as $i => $y ) {
-			if ( $done >= 15 ) {
-				break; // maksimal 15 tahun per klik supaya tidak kena limit AniList / timeout
+			if ( $done >= 4 ) {
+				break; // maksimal 4 tahun per klik (±40 detik) supaya tidak kena limit AniList / timeout
 			}
 			if ( $i > 0 ) {
 				sleep( 2 );
@@ -508,12 +569,17 @@ class AutoImport {
 				$err = Anilist::$last_error;
 				break;
 			}
-			$cov[ $y ] = array( 'seasons' => $r, 'time' => current_time( 'mysql' ) );
+			$cov[ $y ] = array( 'seasons' => $r, 'time' => current_time( 'mysql' ), 'v' => 2 );
 			$done++;
 		}
 		update_option( self::OPT_COVERAGE, $cov, false );
 		wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&cov=' . $done . ( $err ? '&cov_err=' . rawurlencode( $err ) : '' ) . '#kelengkapan' ) );
 		exit;
+	}
+
+	/** Data tahun ini sudah format baru (daftar ID)? */
+	public static function coverage_ok( $cov, $y ) {
+		return isset( $cov[ $y ]['v'] ) && 2 === (int) $cov[ $y ]['v'] && ! empty( $cov[ $y ]['seasons'] );
 	}
 
 	private function render_coverage() {
@@ -527,10 +593,21 @@ class AutoImport {
 		$sum_t = 0; $sum_i = 0;
 		$rows  = array();
 		foreach ( $years as $y ) {
-			$yr = array( 'year' => $y, 'seasons' => array(), 't' => null, 'i' => 0, 'time' => isset( $cov[ $y ]['time'] ) ? $cov[ $y ]['time'] : '' );
+			$ok = self::coverage_ok( $cov, $y );
+			$yr = array( 'year' => $y, 'seasons' => array(), 't' => null, 'i' => 0, 'time' => $ok ? $cov[ $y ]['time'] : '' );
+			$wp = self::wp_anilist_ids();
 			foreach ( array( 'WINTER', 'SPRING', 'SUMMER', 'FALL' ) as $se ) {
-				$t = isset( $cov[ $y ]['seasons'][ $se ] ) ? (int) $cov[ $y ]['seasons'][ $se ] : null;
-				$i = self::coverage_wp_count( $se, $y );
+				if ( $ok ) {
+					$list = (array) $cov[ $y ]['seasons'][ $se ];
+					$t = count( $list );
+					$i = 0;
+					foreach ( $list as $aid ) {
+						if ( isset( $wp[ (int) $aid ] ) ) { $i++; }
+					}
+				} else {
+					$t = null;
+					$i = self::coverage_wp_count( $se, $y ); // perkiraan dari musim/tahun sampai data AniList dihitung
+				}
 				$yr['seasons'][ $se ] = array( 't' => $t, 'i' => $i );
 				$yr['i'] += $i;
 				if ( null !== $t ) {
@@ -554,16 +631,16 @@ class AutoImport {
 		?>
 		<h2 id="kelengkapan">Kelengkapan per musim &amp; tahun</h2>
 		<?php if ( isset( $_GET['cov'] ) ) : ?>
-			<div class="notice notice-<?php echo ! empty( $_GET['cov_err'] ) ? 'warning' : 'success'; ?> is-dismissible"><p><?php echo (int) $_GET['cov']; ?> tahun diperbarui dari AniList.<?php if ( ! empty( $_GET['cov_err'] ) ) { echo ' Berhenti: ' . esc_html( wp_unslash( $_GET['cov_err'] ) ) . '. Klik lagi beberapa menit kemudian untuk melanjutkan.'; } ?></p></div>
+			<div class="notice notice-<?php echo ! empty( $_GET['cov_err'] ) ? 'warning' : 'success'; ?> is-dismissible"><p><?php echo (int) $_GET['cov']; ?> tahun diperbarui dari AniList.<?php $left = 0; $cv = get_option( self::OPT_COVERAGE, array() ); foreach ( self::coverage_years() as $yy ) { if ( ! self::coverage_ok( $cv, $yy ) ) { $left++; } } if ( $left ) { echo ' Masih ' . (int) $left . ' tahun belum dihitung, klik "Perbarui" lagi.'; } ?><?php if ( ! empty( $_GET['cov_err'] ) ) { echo ' Berhenti: ' . esc_html( wp_unslash( $_GET['cov_err'] ) ) . '. Klik lagi beberapa menit kemudian untuk melanjutkan.'; } ?></p></div>
 		<?php endif; ?>
-		<p>Jumlah anime di AniList dihitung dengan filter yang sama dengan Auto Import: format <strong><?php echo esc_html( $fmt_labels ? implode( ', ', $fmt_labels ) : 'semua' ); ?></strong><?php echo ! empty( $s['exclude_adult'] ) ? ', tanpa anime 18+' : ''; ?>. "Sudah ada" menghitung anime di website (terbit maupun draft) dengan musim, tahun, dan format yang sama.</p>
+		<p>Jumlah anime di AniList dihitung pasti (daftar judul per musim) dengan filter yang sama dengan Auto Import: format <strong><?php echo esc_html( $fmt_labels ? implode( ', ', $fmt_labels ) : 'semua' ); ?></strong><?php echo ! empty( $s['exclude_adult'] ) ? ', tanpa anime 18+' : ''; ?>. "Sudah ada" dicocokkan lewat ID AniList tiap anime di website (terbit maupun draft).</p>
 		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
 			<input type="hidden" name="action" value="autonime_coverage_refresh">
 			<?php wp_nonce_field( 'autonime_coverage_refresh' ); ?>
 			<label>Dari tahun <input type="number" name="cov_from" value="<?php echo (int) $s['cov_from']; ?>" min="1970" max="<?php echo (int) current_time( 'Y' ) + 1; ?>" class="small-text"></label>
 			<label>sampai <input type="number" name="cov_to" value="<?php echo (int) $s['cov_to'] ? (int) $s['cov_to'] : ''; ?>" placeholder="<?php echo (int) current_time( 'Y' ) + 1; ?>" min="1970" max="<?php echo (int) current_time( 'Y' ) + 1; ?>" class="small-text"></label>
 			<?php submit_button( 'Perbarui data dari AniList', 'secondary', 'submit', false, array( 'onclick' => "this.value='Mengambil data, mohon tunggu...';" ) ); ?>
-			<span class="description">Maksimal 15 tahun per klik (sekitar 30 detik). Data AniList disimpan; angka "Sudah ada" selalu terbaru.</span>
+			<span class="description">Maksimal 4 tahun per klik (±40 detik); klik lagi untuk tahun berikutnya. Tahun yang belum dihitung didahulukan.</span>
 		</form>
 
 		<table class="widefat striped" style="max-width:1100px">
@@ -609,7 +686,7 @@ class AutoImport {
 			<?php endforeach; ?>
 			</tbody>
 		</table>
-		<p class="description" style="max-width:1100px">Catatan: angka AniList bisa berbeda tipis karena data AniList terus diperbarui. Anime yang pernah ditarik lalu draft-nya dihapus tidak ditarik ulang (lihat "Anime yang sudah pernah diproses"), jadi bisa tetap terhitung "kurang".</p>
+		<p class="description" style="max-width:1100px">Catatan: data AniList terus bertambah, klik "Hitung ulang" untuk tahun berjalan sesekali. Anime yang pernah ditarik lalu draft-nya dihapus tidak ditarik ulang (lihat "Anime yang sudah pernah diproses"), jadi bisa tetap terhitung "kurang".</p>
 		<?php
 	}
 
