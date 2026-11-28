@@ -1,0 +1,40 @@
+# Membuat rilis otomatis setiap ada tag baru (mis. v2.0.1).
+# WordPress di situs akan melihat rilis ini dan menawarkan update.
+name: Rilis plugin
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cek versi di autonime.php sama dengan tag
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          HEADER=$(grep -m1 -E '^Version:' autonime.php | awk '{print $2}')
+          CONST=$(grep -m1 "PXA_VERSION'" autonime.php | sed -E "s/.*'PXA_VERSION', '([^']+)'.*/\1/")
+          echo "tag=$TAG header=$HEADER const=$CONST"
+          if [ "$TAG" != "$HEADER" ] || [ "$TAG" != "$CONST" ]; then
+            echo "::error::Versi di autonime.php ($HEADER / $CONST) tidak sama dengan tag ($TAG)"
+            exit 1
+          fi
+
+      - name: Buat autonime.zip
+        run: |
+          mkdir -p build/autonime
+          rsync -a --exclude '.git' --exclude '.github' --exclude 'build' --exclude 'README.md' ./ build/autonime/
+          cd build && zip -qr ../autonime.zip autonime
+
+      - name: Terbitkan rilis
+        uses: softprops/action-gh-release@v2
+        with:
+          files: autonime.zip
+          generate_release_notes: true

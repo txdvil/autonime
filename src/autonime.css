@@ -1,0 +1,57 @@
+.autonime-pagination{
+    max-width: 100%;
+    padding: 10px 13px;
+}
+
+.autonime-filter label {
+    display: none;
+}
+
+.autonime-filter {
+    display: flex;
+    margin:35px 0;
+}
+
+.autonime-filter > div {
+    margin-right: 20px;
+}
+
+.autonime-pagination-wrapper {
+    display: grid;
+    grid-template-columns: repeat(5,1fr);
+    grid-column-gap: 10px;
+    grid-row-gap: 31px;
+}
+
+.autonime-pagination-wrapper .title{
+    margin-top:20px;
+}
+
+.autonime-pagination-wrapper .title a{
+    transition:color .5s ease;
+}
+
+.autonime-pagination-wrapper .title a:hover{
+    color:#000;
+}
+
+.img-wrapper img {
+    height: 100%;
+    left: 0;
+    object-fit: cover;
+    object-position: center;
+    opacity: 1;
+    position: absolute;
+    top: 0;
+    transition: opacity .3s ease-in-out;
+    width: 100%;
+}
+
+.autonime-box .img-wrapper {
+    padding-bottom: calc( 1.5 * 70% );
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    position:relative;
+}

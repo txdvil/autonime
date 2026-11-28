@@ -1,0 +1,137 @@
+/* Autonime – Halaman Daftar Anime ([gwigwi_anime_list]) */
+.gwa{--gwa-accent:#4FB6F0;--gwa-bg:#0D0E12;--gwa-surface:#161821;--gwa-line:#2A2E3D;--gwa-text:#F2F3F7;--gwa-soft:#C3C7D3;--gwa-muted:#A3A8B8;--gwa-pink:#FF5C93;
+  background:var(--gwa-bg);color:var(--gwa-text);font-family:Roboto,system-ui,-apple-system,"Segoe UI",sans-serif;
+  /* latar gelap selebar layar tanpa mengubah layout tema */
+  box-shadow:0 0 0 100vmax var(--gwa-bg);clip-path:inset(0 -100vmax);container-type:inline-size;container-name:gwa}
+.gwa *,.gwa *::before,.gwa *::after{box-sizing:border-box}
+.gwa a{color:var(--gwa-accent)}
+.gwa a:hover{color:#8ED0F6}
+.gwa-wrap{max-width:1280px;margin:0 auto;padding:24px 0 64px;display:flex;flex-direction:column;gap:40px}
+.gwa-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* intro */
+.gwa-intro{display:flex;flex-direction:column;gap:14px}
+.gwa-crumb{font-size:13px;color:var(--gwa-muted)}
+.gwa-crumb a{color:var(--gwa-muted);text-decoration:none}
+.gwa-crumb span{color:var(--gwa-text)}
+.gwa-h1{margin:0;font:600 44px/1.1 Oswald,sans-serif;letter-spacing:.3px;color:var(--gwa-text)}
+.gwa-lead{margin:0;max-width:760px;font-size:16px;line-height:1.6;color:var(--gwa-soft)}
+.gwa-chips{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px}
+.gwa .gwa-chip{padding:10px 16px;border-radius:999px;border:1px solid var(--gwa-line);background:var(--gwa-surface);color:var(--gwa-text);font-weight:500;font-size:14px;text-decoration:none;white-space:nowrap}
+.gwa .gwa-chip:hover{border-color:var(--gwa-accent);color:var(--gwa-text)}
+.gwa .gwa-chip.is-on{background:var(--gwa-accent);border-color:var(--gwa-accent);color:var(--gwa-bg);font-weight:700}
+
+/* section head */
+.gwa-sec-head{display:flex;align-items:flex-end;gap:12px;margin-bottom:16px}
+.gwa-kicker{display:block;font-size:12px;font-weight:700;letter-spacing:1.5px;color:var(--gwa-accent);margin-bottom:4px}
+.gwa-h2{margin:0;font:600 28px/1.15 Oswald,sans-serif;color:var(--gwa-text)}
+.gwa-h2-sm{font-size:22px}
+.gwa .gwa-more{margin-left:auto;font-size:14px;font-weight:500;text-decoration:none}
+.gwa-arrow{width:44px;height:44px;border-radius:50%;border:1px solid var(--gwa-line);background:var(--gwa-surface);color:var(--gwa-text);font-size:20px;cursor:pointer}
+.gwa-arrow:hover{border-color:var(--gwa-accent)}
+
+/* row musim ini */
+.gwa-row{display:grid;grid-auto-flow:column;grid-auto-columns:calc((100% - 100px)/6);gap:20px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;padding-bottom:4px}
+.gwa-row::-webkit-scrollbar{display:none}
+.gwa-row .gwa-card{scroll-snap-align:start}
+
+/* kartu */
+.gwa .gwa-card{display:flex;flex-direction:column;gap:8px;text-decoration:none;color:var(--gwa-text);min-width:0}
+.gwa .gwa-card:hover{color:var(--gwa-text)}
+.gwa-cover{position:relative;display:block;aspect-ratio:2/3;border-radius:12px;overflow:hidden;background:var(--gwa-surface)}
+.gwa-cover-img{position:absolute;inset:0;width:100%!important;height:100%!important;max-width:none!important;object-fit:cover;transition:transform .3s ease}
+.gwa-card:hover .gwa-cover-img{transform:scale(1.04)}
+.gwa-noimg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:600 16px Oswald,sans-serif;color:var(--gwa-line)}
+.gwa-badge{position:absolute;left:8px;padding:3px 8px;border-radius:6px;font-size:11px;font-weight:700;line-height:1.4}
+.gwa-badge-format{top:8px;background:rgba(13,14,18,.85);color:var(--gwa-text)}
+.gwa-badge-ep{bottom:8px;background:var(--gwa-pink);color:var(--gwa-bg)}
+.gwa-title{font-size:15px;font-weight:700;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.gwa-card:hover .gwa-title{color:var(--gwa-accent)}
+.gwa-meta{font-size:12px;color:var(--gwa-muted)}
+
+/* main: filter + hasil */
+.gwa-main{display:flex;flex-wrap:wrap;gap:32px;align-items:flex-start}
+.gwa-filter{flex:1 1 240px;max-width:270px;background:var(--gwa-surface);border:1px solid var(--gwa-line);border-radius:14px}
+.gwa-filter-toggle{display:none}
+.gwa-filter-body{padding:20px;display:flex;flex-direction:column;gap:18px;margin:0}
+.gwa-filter-title{font:600 18px/1 Oswald,sans-serif}
+.gwa-field{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--gwa-muted);margin:0}
+.gwa .gwa-field input,.gwa .gwa-field select,.gwa-sort select{height:44px;width:100%;padding:0 10px;border-radius:10px;border:1px solid var(--gwa-line);background:var(--gwa-bg);color:var(--gwa-text);font-size:14px;margin:0;box-shadow:none}
+.gwa-2col{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.gwa-group{border:0;padding:0;margin:0;min-width:0}
+.gwa-group legend{font-size:13px;color:var(--gwa-muted);margin-bottom:8px;padding:0}
+.gwa-pills{display:flex;gap:8px;flex-wrap:wrap}
+.gwa-pill{position:relative;cursor:pointer;margin:0}
+.gwa-pill input{position:absolute;opacity:0;width:1px;height:1px}
+.gwa-pill span{display:inline-flex;align-items:center;min-height:36px;padding:0 12px;border-radius:8px;border:1px solid var(--gwa-line);background:var(--gwa-bg);color:var(--gwa-soft);font-size:13px}
+.gwa-pill input:checked+span{border-color:var(--gwa-accent);background:#24485C;color:var(--gwa-text)}
+.gwa-pill input:focus-visible+span{outline:2px solid var(--gwa-accent);outline-offset:2px}
+.gwa .gwa-btn{display:inline-flex;align-items:center;justify-content:center;height:46px;padding:0 20px;border:0;border-radius:10px;background:var(--gwa-accent);color:var(--gwa-bg);font-weight:700;font-size:15px;cursor:pointer;text-decoration:none}
+.gwa .gwa-btn:hover{color:var(--gwa-bg);filter:brightness(1.08)}
+.gwa .gwa-reset{text-align:center;font-size:13px;color:var(--gwa-muted)}
+
+.gwa-results{flex:999 1 560px;min-width:0;display:flex;flex-direction:column;gap:16px}
+.gwa-tabs-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--gwa-line)}
+.gwa-tabs{display:flex;gap:4px;flex-wrap:wrap}
+.gwa .gwa-tabs a{display:inline-flex;align-items:center;height:44px;padding:0 16px;color:var(--gwa-muted);font-weight:500;font-size:15px;text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px}
+.gwa .gwa-tabs a.is-on{color:var(--gwa-text);font-weight:700;border-bottom-color:var(--gwa-accent)}
+.gwa-sort{margin:0 0 0 auto;padding-bottom:6px}
+.gwa-sort label{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--gwa-muted)}
+.gwa-sort select{height:38px;width:auto;background:var(--gwa-surface)}
+.gwa-count{margin:0;font-size:13px;color:var(--gwa-muted)}
+.gwa-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:24px 20px}
+.gwa-empty{padding:48px 20px;text-align:center;border:1px dashed var(--gwa-line);border-radius:14px;color:var(--gwa-soft)}
+
+/* filter aktif */
+.gwa-active{display:flex;gap:8px;flex-wrap:wrap}
+.gwa .gwa-active-chip{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border-radius:999px;background:#24485C;border:1px solid var(--gwa-accent);color:var(--gwa-text);font-size:13px;font-weight:500;text-decoration:none}
+.gwa .gwa-active-chip:hover{color:var(--gwa-text);filter:brightness(1.1)}
+.gwa-active-chip span{font-size:16px;line-height:1}
+
+/* pagination */
+.gwa-pager{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:16px}
+.gwa-pager .page-numbers{min-width:44px;height:44px;padding:0 10px;display:inline-flex;align-items:center;justify-content:center;border-radius:10px;border:1px solid var(--gwa-line);color:var(--gwa-text);text-decoration:none;font-size:15px}
+.gwa-pager a.page-numbers:hover{border-color:var(--gwa-accent);color:var(--gwa-text)}
+.gwa-pager .page-numbers.current{background:var(--gwa-accent);border-color:var(--gwa-accent);color:var(--gwa-bg);font-weight:700}
+.gwa-pager .page-numbers.dots{border:0;min-width:24px;color:var(--gwa-muted)}
+
+/* SEO block */
+.gwa-about{background:var(--gwa-surface);border:1px solid var(--gwa-line);border-radius:14px;padding:28px;display:flex;flex-wrap:wrap;gap:32px}
+.gwa-about-text{flex:2 1 420px;display:flex;flex-direction:column;gap:10px}
+.gwa-about-body{font-size:15px;line-height:1.7;color:var(--gwa-soft)}
+.gwa-about-body p{margin:0 0 12px}
+.gwa-about-links{flex:1 1 220px;display:flex;flex-direction:column;gap:8px;font-size:14px}
+.gwa-about-links h3{margin:0 0 4px;font-size:15px;color:var(--gwa-text)}
+.gwa .gwa-about-links a{text-decoration:none}
+
+/* responsif */
+/* responsif mengikuti lebar area konten (bukan lebar layar) */
+@container gwa (max-width:1000px){
+  .gwa-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .gwa-row{grid-auto-columns:calc((100% - 60px)/4)}
+  .gwa-main{flex-direction:column;gap:16px}
+  .gwa-filter{max-width:none;width:100%;flex:none}
+  .gwa-results{width:100%}
+  .gwa-filter-toggle{display:flex;align-items:center;justify-content:center;height:44px;cursor:pointer;font-size:14px;font-weight:500;list-style:none}
+  .gwa-filter-toggle::-webkit-details-marker{display:none}
+  .gwa-filter-title{display:none}
+  .gwa-filter-body{padding:4px 16px 16px}
+}
+@container gwa (max-width:760px){
+  .gwa-wrap{gap:28px;padding:16px 0 40px}
+  .gwa-h1{font-size:30px;line-height:1.15}
+  .gwa-lead{font-size:14px}
+  .gwa-chips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}
+  .gwa-h2{font-size:22px}
+  .gwa-arrow{display:none}
+  .gwa-row{grid-auto-columns:136px;gap:12px}
+  .gwa-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:20px 14px}
+  .gwa-title{font-size:14px}
+  .gwa-tabs{flex-wrap:nowrap;overflow-x:auto}
+  .gwa .gwa-tabs a{padding:0 12px;font-size:14px;white-space:nowrap}
+  .gwa-sort{margin-left:0;width:100%}
+  .gwa-about{padding:18px}
+}
+@container gwa (max-width:520px){
+  .gwa-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

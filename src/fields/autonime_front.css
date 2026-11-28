@@ -1,0 +1,52 @@
+:root{       
+    --primary:#09EBAB;
+}
+
+.character_anime {
+    display: grid;
+    grid-template-columns: repeat(2,1fr);
+}
+
+.character_anime h3 {
+    margin-bottom: 20px;
+    text-align:center;
+    line-height: 1.5;
+}
+
+.character_anime > div {
+    margin-bottom: 35px;
+}
+
+.character_anime > div img {
+    max-width: 50%;
+    margin: auto;
+    display: table;
+}
+
+
+.staff_anime > div{
+	line-height: 1.5;
+}
+
+ul.external_link__List {
+    padding: 0;
+    display: flex;
+    list-style: none;
+}
+
+ul.external_link__List li {
+    background: #09EBAB;
+    padding: 5px;
+    font-size: 14px;
+    border-radius: 3px;
+    margin-right: 10px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+}
+
+ul.external_link__List li a{
+    color:#fff;
+    text-decoration:none;
+}
