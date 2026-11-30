@@ -59,7 +59,7 @@ class ArticleCards {
 		return isset( $_GET['autonime_debug'] ) && is_user_logged_in() && current_user_can( 'manage_options' );
 	}
 
-	private static function dbg( $msg ) {
+	public static function dbg( $msg ) {
 		if ( self::debugging() ) {
 			self::$debug[] = $msg;
 		}
@@ -355,7 +355,7 @@ class ArticleCards {
 			return $content;
 		}
 		// anime yang sudah disisipkan manual di tengah artikel tidak diulang di akhir artikel
-		$inline_ids = InlineCards::ids_in( $content );
+		$inline_ids = array_unique( array_merge( InlineCards::ids_in( $content ), InlineCards::ids_in_post( $post_id ) ) );
 		$ids = array_values( array_diff( self::mentions( $post_id ), $inline_ids ) );
 		$ids = array_slice( $ids, 0, max( 1, (int) $s['max'] ) );
 		if ( ! $ids ) {

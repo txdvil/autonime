@@ -70,6 +70,94 @@ class InlineCards {
 		return array_values( array_unique( $ids ) );
 	}
 
+	/**
+	 * Kartu sisipan yang tertulis di isi artikel ASLI (shortcode atau blok), lengkap dengan
+	 * teks paragraf sebelumnya sebagai jangkar posisi. Dipakai kalau penanda dibuang tema/plugin lain.
+	 *
+	 * @return array[] masing-masing: ids, label, anchor
+	 */
+	public static function items_in_raw( $raw ) {
+		$raw = (string) $raw;
+		if ( false === strpos( $raw, 'anime_card' ) && false === strpos( $raw, 'autonime/anime-card' ) ) {
+			return array();
+		}
+		$found = array();
+		if ( preg_match_all( '#<!--\s+wp:autonime/anime-card(\s+(\{.*?\}))?\s+/?-->#s', $raw, $m, PREG_SET_ORDER | PREG_OFFSET_CAPTURE ) ) {
+			foreach ( $m as $x ) {
+				$at = ! empty( $x[2][0] ) ? json_decode( $x[2][0], true ) : array();
+				$found[] = array( 'pos' => $x[0][1], 'ids' => isset( $at['ids'] ) ? $at['ids'] : array(), 'label' => isset( $at['label'] ) ? (string) $at['label'] : '' );
+			}
+		}
+		if ( preg_match_all( '/' . get_shortcode_regex( array( self::SHORTCODE ) ) . '/', $raw, $m, PREG_SET_ORDER | PREG_OFFSET_CAPTURE ) ) {
+			foreach ( $m as $x ) {
+				if ( '[' === $x[1][0] ) {
+					continue; // [[anime_card]] = ditulis apa adanya
+				}
+				$at = shortcode_parse_atts( $x[3][0] );
+				$at = is_array( $at ) ? $at : array();
+				$found[] = array( 'pos' => $x[0][1], 'ids' => isset( $at['id'] ) ? $at['id'] : '', 'label' => isset( $at['judul'] ) ? (string) $at['judul'] : '' );
+			}
+		}
+		usort( $found, function ( $a, $b ) { return $a['pos'] - $b['pos']; } );
+		$out = array();
+		foreach ( $found as $f ) {
+			$ids = self::clean_ids( $f['ids'] );
+			if ( ! $ids ) {
+				continue;
+			}
+			// teks paragraf terakhir sebelum shortcode/blok
+			$before = substr( $raw, max( 0, $f['pos'] - 3000 ), min( 3000, $f['pos'] ) );
+			$before = preg_replace( '#<!--.*?-->#s', "\n", $before );
+			$before = preg_replace( '#</(p|h[1-6]|li|figcaption|blockquote|div|figure|ul|ol|table)>#i', "\n", $before );
+			$before = strip_shortcodes( $before );
+			$lines  = array_values( array_filter( array_map( function ( $l ) { return self::norm( $l ); }, preg_split( '/\n+/', $before ) ) ) );
+			$out[]  = array( 'ids' => $ids, 'label' => $f['label'], 'anchor' => $lines ? substr( end( $lines ), -40 ) : '' );
+		}
+		return $out;
+	}
+
+	/** huruf & angka saja, huruf kecil (tahan terhadap tag, entitas, dan tanda kutip yang diubah tema) */
+	private static function norm( $html ) {
+		$t = html_entity_decode( wp_strip_all_tags( (string) $html ), ENT_QUOTES, 'UTF-8' );
+		$t = function_exists( 'mb_strtolower' ) ? mb_strtolower( $t, 'UTF-8' ) : strtolower( $t );
+		return preg_replace( '/[^\p{L}\p{N}]+/u', '', $t );
+	}
+
+	/** Posisi (setelah tag penutup) elemen yang teksnya berakhir dengan jangkar, atau -1 */
+	private static function anchor_pos( $content, $anchor, $from = 0 ) {
+		if ( '' === $anchor ) {
+			return -1;
+		}
+		if ( ! preg_match_all( '#</(p|h[1-6]|li|ul|ol|figcaption|figure|blockquote|table|div)>#i', $content, $m, PREG_OFFSET_CAPTURE, $from ) ) {
+			return -1;
+		}
+		$prev = $from;
+		foreach ( $m[0] as $close ) {
+			$end  = $close[1] + strlen( $close[0] );
+			$text = self::norm( substr( $content, $prev, $end - $prev ) );
+			$prev = $end;
+			if ( '' !== $text && substr( $text, -strlen( $anchor ) ) === $anchor ) {
+				return $end;
+			}
+		}
+		return -1;
+	}
+
+	private static function is_main_content() {
+		return is_singular() && ! is_feed() && ! doing_filter( 'get_the_excerpt' ) && ! doing_filter( 'wp_trim_excerpt' )
+			&& (int) get_the_ID() === (int) get_queried_object_id();
+	}
+
+	/** ID anime di kartu sisipan artikel ini (dari isi artikel asli) */
+	public static function ids_in_post( $post_id ) {
+		$p = get_post( $post_id );
+		$ids = array();
+		foreach ( self::items_in_raw( $p ? $p->post_content : '' ) as $it ) {
+			$ids = array_merge( $ids, $it['ids'] );
+		}
+		return array_values( array_unique( $ids ) );
+	}
+
 	/** Hanya anime yang sudah terbit yang ditampilkan ke pengunjung */
 	private static function published( $ids ) {
 		$pt = ContentTypes::post_type();
@@ -88,9 +176,12 @@ class InlineCards {
 
 	public function replace_tokens( $content ) {
 		if ( false === strpos( (string) $content, '{gwc-card:' ) ) {
-			return $content;
+			return $this->fallback( $content );
 		}
 		$feed = is_feed();
+		if ( self::is_main_content() ) {
+			ArticleCards::dbg( 'kartu sisipan: penanda ditemukan di isi akhir (jalur normal)' );
+		}
 		return preg_replace_callback( self::TOKEN_RE, function ( $m ) use ( $feed ) {
 			if ( $feed ) {
 				// di RSS cukup tautan teks
@@ -102,6 +193,47 @@ class InlineCards {
 			}
 			return self::render( $m[1], self::decode_label( $m[2] ) );
 		}, $content );
+	}
+
+	/**
+	 * Penanda kartu dibuang tema/plugin lain (mis. filter yang menyusun ulang isi artikel).
+	 * Ambil kartu dari isi artikel asli dan sisipkan setelah paragraf yang sama.
+	 */
+	private function fallback( $content ) {
+		if ( ! self::is_main_content() || false !== strpos( (string) $content, 'class="gwc gwc-inline' ) ) {
+			return $content;
+		}
+		$post  = get_post();
+		$items = self::items_in_raw( $post ? $post->post_content : '' );
+		if ( ! $items ) {
+			return $content;
+		}
+		$end_block = strpos( $content, '<aside class="gwc gwc-end' );
+		$limit     = false === $end_block ? strlen( $content ) : $end_block;
+		$main      = substr( $content, 0, $limit );
+		$tail      = substr( $content, $limit );
+		$cursor    = 0;
+		$placed    = 0;
+		$orphans   = '';
+		foreach ( $items as $it ) {
+			$html = self::render( $it['ids'], $it['label'] );
+			if ( '' === $html ) {
+				continue;
+			}
+			$pos = self::anchor_pos( $main, $it['anchor'], $cursor );
+			if ( $pos < 0 && $cursor > 0 ) {
+				$pos = self::anchor_pos( $main, $it['anchor'], 0 );
+			}
+			if ( $pos < 0 ) {
+				$orphans .= $html; // jangkar tidak ketemu: taruh di akhir isi artikel
+				continue;
+			}
+			$main   = substr( $main, 0, $pos ) . $html . substr( $main, $pos );
+			$cursor = $pos + strlen( $html );
+			$placed++;
+		}
+		ArticleCards::dbg( 'kartu sisipan: penanda DIBUANG filter lain → jalur cadangan, ' . count( $items ) . ' kartu (' . $placed . ' di posisinya' . ( $orphans ? ', sisanya di akhir isi' : '' ) . ')' );
+		return $main . $orphans . $tail;
 	}
 
 	public function strip_tokens( $text ) {
