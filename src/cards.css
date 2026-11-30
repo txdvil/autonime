@@ -98,3 +98,7 @@
 .gwc-grid-cover img{position:absolute;inset:0;width:100%!important;height:100%!important;max-width:none!important;object-fit:cover;margin:0!important;transition:transform .3s ease}
 .gwc-grid-item:hover .gwc-grid-cover img{transform:scale(1.04)}
 .gwc-grid-title{font-size:13px;font-weight:700;line-height:1.3;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+
+/* kartu yang disisipkan di tengah artikel */
+.gwc.gwc-inline{margin:28px 0}
+.gwc-ph{display:none}

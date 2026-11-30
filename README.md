@@ -2,6 +2,14 @@
 
 Plugin WordPress untuk gwigwi.com: import anime dari AniList (manual & terjadwal), halaman daftar dan halaman single anime, kartu anime di artikel, widget Anime Terkait, dan terjemahan bahasa Indonesia.
 
+## Kartu anime di dalam artikel
+
+- **Editor blok:** tambah blok **Kartu Anime**, cari judul, klik *Tambah*. Urutan dan label diatur di panel kanan.
+- **Editor klasik / Text Editor Elementor:** tombol **Sisipkan Anime** di samping *Add Media*.
+- **Manual:** `[anime_card id="123"]` atau `[anime_card id="123,456" judul="Anime Musim Ini"]`.
+
+Anime yang sudah disisipkan tidak diulang di kartu akhir artikel. Hanya anime berstatus terbit yang tampil ke pengunjung.
+
 ## Update otomatis
 
 Plugin memeriksa rilis terbaru di repo ini (`Update URI` di header plugin). Setiap rilis baru muncul sebagai "Update tersedia" di **Dashboard → Plugins**, dan bisa diupdate otomatis dengan **Enable auto-updates**.

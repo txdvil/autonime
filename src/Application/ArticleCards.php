@@ -93,7 +93,7 @@ class ArticleCards {
 	/** Cek di akhir rantai filter: kartu masih ada? */
 	public function debug_end( $content ) {
 		if ( self::debugging() && is_singular( 'post' ) && (int) get_the_ID() === (int) get_queried_object_id() && ! doing_filter( 'get_the_excerpt' ) ) {
-			self::dbg( 'akhir filter the_content: kartu ' . ( false !== strpos( $content, '<aside class="gwc' ) ? 'MASIH ADA' : 'HILANG (dibuang filter lain)' ) );
+			self::dbg( 'akhir filter the_content: kartu ' . ( false !== strpos( $content, 'gwc-end' ) ? 'MASIH ADA' : 'HILANG (dibuang filter lain)' ) );
 		}
 		return $content;
 	}
@@ -121,7 +121,7 @@ class ArticleCards {
 		foreach ( self::$debug as $i => $d ) { echo '#' . ( $i + 1 ) . ' ' . esc_html( $d ) . '<br>'; }
 		echo '<span id="gwc-dbg-dom">Cek di halaman: …</span>';
 		echo '</div>';
-		echo "<script>(function(){var e=document.getElementById('gwc-dbg-dom');var c=document.querySelector('.gwc');if(!c){e.textContent='Cek di halaman: kartu TIDAK ADA di HTML halaman (dibuang tema setelah the_content)';return;}var st=getComputedStyle(c);var p=c.parentElement;var hidden=st.display==='none'||st.visibility==='hidden'||c.offsetHeight===0;e.textContent='Cek di halaman: kartu ADA di HTML · '+(hidden?'TERSEMBUNYI (display:'+st.display+', tinggi '+c.offsetHeight+'px)':'terlihat, tinggi '+c.offsetHeight+'px')+' · induk: <'+p.tagName.toLowerCase()+(p.id?' #'+p.id:'')+(p.className?' .'+String(p.className).split(' ').join('.'):'')+'>';})();</script>";
+		echo "<script>(function(){var e=document.getElementById('gwc-dbg-dom');var c=document.querySelector('.gwc-end');if(!c){e.textContent='Cek di halaman: kartu TIDAK ADA di HTML halaman (dibuang tema setelah the_content)';return;}var st=getComputedStyle(c);var p=c.parentElement;var hidden=st.display==='none'||st.visibility==='hidden'||c.offsetHeight===0;e.textContent='Cek di halaman: kartu ADA di HTML · '+(hidden?'TERSEMBUNYI (display:'+st.display+', tinggi '+c.offsetHeight+'px)':'terlihat, tinggi '+c.offsetHeight+'px')+' · induk: <'+p.tagName.toLowerCase()+(p.id?' #'+p.id:'')+(p.className?' .'+String(p.className).split(' ').join('.'):'')+'>';})();</script>";
 	}
 
 	/** CSS kecil di artikel tunggal (untuk kartu & widget), dimuat di <head> */
@@ -333,7 +333,7 @@ class ArticleCards {
 		if ( self::debugging() ) {
 			$why = array();
 			if ( doing_action( 'wp_head' ) ) { $why[] = 'dipanggil saat <head>'; }
-			if ( false !== strpos( $content, '<aside class="gwc' ) ) { $why[] = 'kartu sudah ada'; }
+			if ( false !== strpos( $content, 'gwc-end' ) ) { $why[] = 'kartu sudah ada'; }
 			if ( ! is_singular( 'post' ) ) { $why[] = 'bukan artikel post'; }
 			if ( doing_filter( 'get_the_excerpt' ) ) { $why[] = 'sedang membuat excerpt'; }
 			$gid = get_the_ID();
@@ -342,7 +342,7 @@ class ArticleCards {
 			self::dbg( 'the_content: post ' . $gid . ' · ' . strlen( $content ) . ' karakter · ' . ( $why ? 'DILEWATI: ' . implode( ', ', $why ) : 'lolos pemeriksaan' ) );
 		}
 		// jangan saat <head> diproses (mis. pembuat deskripsi otomatis), dan tidak dobel
-		if ( doing_action( 'wp_head' ) || false !== strpos( $content, '<aside class="gwc' ) || empty( $s['enabled'] ) || is_admin() || is_feed() || ! is_singular( 'post' ) || doing_filter( 'get_the_excerpt' ) || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
+		if ( doing_action( 'wp_head' ) || false !== strpos( $content, 'gwc-end' ) || empty( $s['enabled'] ) || is_admin() || is_feed() || ! is_singular( 'post' ) || doing_filter( 'get_the_excerpt' ) || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
 			return $content;
 		}
 		// Tema seperti Zox News kadang memanggil the_content di luar loop standar,
@@ -354,7 +354,10 @@ class ArticleCards {
 		if ( get_post_meta( $post_id, '_autonime_no_card', true ) ) {
 			return $content;
 		}
-		$ids = array_slice( self::mentions( $post_id ), 0, max( 1, (int) $s['max'] ) );
+		// anime yang sudah disisipkan manual di tengah artikel tidak diulang di akhir artikel
+		$inline_ids = InlineCards::ids_in( $content );
+		$ids = array_values( array_diff( self::mentions( $post_id ), $inline_ids ) );
+		$ids = array_slice( $ids, 0, max( 1, (int) $s['max'] ) );
 		if ( ! $ids ) {
 			return $content;
 		}
@@ -428,15 +431,27 @@ class ArticleCards {
 		return '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
 	}
 
-	public static function render_block( $ids, $s = null ) {
+	/**
+	 * @param array $opts 'inline' => true untuk kartu yang disisipkan di tengah artikel,
+	 *                    'label'  => label kustom (kosong = otomatis).
+	 */
+	public static function render_block( $ids, $s = null, $opts = array() ) {
 		$s = $s ? $s : self::settings();
 		$n = count( $ids );
-		$label = $n > 1 ? $n . ' ' . $s['heading'] : $s['heading'];
+		$inline = ! empty( $opts['inline'] );
+		if ( ! empty( $opts['label'] ) ) {
+			$label = $opts['label'];
+		} elseif ( $inline ) {
+			$label = $n > 1 ? $n . ' Anime' : 'Info Anime';
+		} else {
+			$label = $n > 1 ? $n . ' ' . $s['heading'] : $s['heading'];
+		}
 		$many  = $n >= 4;
+		self::enqueue_css();
 		ob_start();
 		echo self::inline_css(); // phpcs:ignore
 		?>
-<aside class="gwc<?php echo $many ? ' gwc-is-many' : ''; ?>" aria-label="<?php echo esc_attr( $label ); ?>">
+<aside class="gwc <?php echo $inline ? 'gwc-inline' : 'gwc-end'; ?><?php echo $many ? ' gwc-is-many' : ''; ?>" aria-label="<?php echo esc_attr( $label ); ?>">
 	<div class="gwc-bar">
 		<span class="gwc-label"><span><?php echo esc_html( $label ); ?></span></span>
 		<span class="gwc-line"></span>

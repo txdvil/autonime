@@ -5,7 +5,9 @@
 	use PXA\Contract\PageContract;
   use \Google\Cloud\Translate\TranslateClient;
 
-	class ViewPage implements PageContract{	
+	class ViewPage implements PageContract{
+		public $pages = array();
+		public $subpages = array();
     private $page = 24;
     private $format = [];    
     private $season = [];        

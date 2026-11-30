@@ -13,6 +13,7 @@ class Bootstrap{
 			Application\SinglePage::class,
 			Application\Translator::class,
 			Application\ArticleCards::class,
+			Application\InlineCards::class,
 			Application\GithubUpdater::class
 		];
 	}
