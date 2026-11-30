@@ -1,7 +1,7 @@
 /* Autonime – tombol "Sisipkan Anime" di editor klasik & widget Text Editor Elementor */
 (function () {
   var cfg = window.AutonimeInsert || {};
-  var modal, input, list, chosenBox, picked = [], editorId = '', timer;
+  var modal, input, list, alBox, chosenBox, picked = [], editorId = '', timer, busy = 0;
 
   function esc(s) { var d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
 
@@ -24,7 +24,10 @@
       '.ani-ins-chip{background:#f0f6fc;border:1px solid #c5d9ed;border-radius:12px;padding:2px 4px 2px 10px;display:inline-flex;align-items:center;gap:4px}' +
       '.ani-ins-chip button{border:0;background:none;cursor:pointer;font-size:15px;line-height:1;color:#50575e}' +
       '.ani-ins-foot{padding:12px 16px;border-top:1px solid #dcdcde;display:flex;gap:8px;align-items:center;justify-content:flex-end}' +
-      '.ani-ins-foot .hint{margin-right:auto;color:#757575;font-size:12px}';
+      '.ani-ins-foot .hint{margin-right:auto;color:#757575;font-size:12px}' +
+      '.ani-ins-al{margin-top:10px;padding-top:8px;border-top:1px dashed #dcdcde;font-size:12px;color:#50575e}.ani-ins-al:empty{display:none}' +
+      '.ani-ins-al .lnk{background:none;border:0;color:#2271b1;text-decoration:underline;cursor:pointer;padding:0;font-size:12px}' +
+      '.ani-ins-err{color:#b32d2e}';
     document.head.appendChild(s);
   }
 
@@ -39,6 +42,7 @@
       '<input type="search" placeholder="Cari judul anime (romaji, Inggris, Jepang)…" autocomplete="off">' +
       '<div class="ani-ins-chosen"></div>' +
       '<div class="ani-ins-list" style="margin-top:8px"></div>' +
+      '<div class="ani-ins-al"></div>' +
       '<p style="margin:12px 0 4px"><label>Label (opsional)<br><input type="text" class="ani-ins-label" placeholder="Kosongkan: otomatis &quot;Info Anime&quot;"></label></p>' +
       '</div>' +
       '<div class="ani-ins-foot"><span class="hint">1 anime = kartu lengkap · 2–3 = daftar · 4+ = baris geser</span>' +
@@ -48,6 +52,7 @@
     document.body.appendChild(modal);
     input = modal.querySelector('input[type=search]');
     list = modal.querySelector('.ani-ins-list');
+    alBox = modal.querySelector('.ani-ins-al');
     chosenBox = modal.querySelector('.ani-ins-chosen');
     modal.addEventListener('click', function (e) { if (e.target === modal) close(); });
     modal.querySelector('.ani-ins-x').onclick = close;
@@ -57,35 +62,94 @@
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && modal.style.display !== 'none') close(); });
   }
 
+  function pick(it) {
+    if (picked.some(function (p) { return p.id === it.id; })) return;
+    if (picked.length < 12) picked.push(it);
+    chips();
+  }
+
+  function row(it, btn) {
+    var r = document.createElement('div');
+    r.className = 'ani-ins-row';
+    r.innerHTML = (it.cover ? '<img src="' + esc(it.cover) + '" alt="">' : '<span class="ph"></span>') +
+      '<span class="t"><b>' + esc(it.title) + (it.status && it.status !== 'publish' ? ' <span class="ani-ins-draft">(' + esc(it.status) + ' – belum tampil)</span>' : '') + '</b>' +
+      (it.alt ? '<small>' + esc(it.alt) + '</small>' : '') + (it.meta ? '<small>' + esc(it.meta) + '</small>' : '') + '</span>';
+    r.appendChild(btn);
+    return r;
+  }
+
   function search() {
     var q = input.value.trim();
+    alBox.innerHTML = '';
     if (q.length < 2) { list.innerHTML = ''; return; }
     list.innerHTML = '<p style="color:#757575">Mencari…</p>';
-    fetch(cfg.api + (cfg.api.indexOf('?') > -1 ? '&' : '?') + 'q=' + encodeURIComponent(q), { headers: { 'X-WP-Nonce': cfg.nonce }, credentials: 'same-origin' })
-      .then(function (r) { return r.json(); })
+    get(cfg.api, q)
       .then(function (items) {
-        if (!Array.isArray(items) || !items.length) { list.innerHTML = '<p style="color:#757575">Tidak ditemukan. Anime harus sudah ada di database.</p>'; return; }
+        if (input.value.trim() !== q) return;
         list.innerHTML = '';
-        items.forEach(function (it) {
-          var row = document.createElement('div');
-          row.className = 'ani-ins-row';
-          row.innerHTML = (it.cover ? '<img src="' + esc(it.cover) + '" alt="">' : '<span class="ph"></span>') +
-            '<span class="t"><b>' + esc(it.title) + (it.status !== 'publish' ? ' <span class="ani-ins-draft">(' + esc(it.status) + ' – belum tampil)</span>' : '') + '</b>' +
-            (it.alt ? '<small>' + esc(it.alt) + '</small>' : '') + (it.meta ? '<small>' + esc(it.meta) + '</small>' : '') + '</span>';
-          var b = document.createElement('button');
-          b.type = 'button';
-          function paint() { var on = picked.some(function (p) { return p.id === it.id; }); b.className = 'button button-small' + (on ? '' : ' button-primary'); b.textContent = on ? '✓ Dipilih' : 'Tambah'; }
-          b.onclick = function () {
-            var i = picked.findIndex(function (p) { return p.id === it.id; });
-            if (i > -1) picked.splice(i, 1); else if (picked.length < 12) picked.push(it);
-            paint(); chips();
-          };
-          paint();
-          row.appendChild(b);
-          list.appendChild(row);
-        });
+        if (!Array.isArray(items) || !items.length) {
+          list.innerHTML = '<p style="color:#757575">Belum ada di database website.</p>';
+          anilist(q);
+        } else {
+          items.forEach(function (it) {
+            var b = document.createElement('button');
+            b.type = 'button';
+            function paint() { var on = picked.some(function (p) { return p.id === it.id; }); b.className = 'button button-small' + (on ? '' : ' button-primary'); b.textContent = on ? '✓ Dipilih' : 'Tambah'; }
+            b.onclick = function () {
+              var i = picked.findIndex(function (p) { return p.id === it.id; });
+              if (i > -1) { picked.splice(i, 1); chips(); } else pick(it);
+              paint();
+            };
+            paint();
+            list.appendChild(row(it, b));
+          });
+          alBox.innerHTML = 'Tidak ketemu? <button type="button" class="lnk">Cari di AniList &amp; tambahkan ke database</button>';
+          alBox.querySelector('.lnk').onclick = function () { anilist(q); };
+        }
       })
-      .catch(function () { list.innerHTML = '<p style="color:#b32d2e">Gagal mencari. Coba muat ulang halaman.</p>'; });
+      .catch(function () { list.innerHTML = '<p class="ani-ins-err">Gagal mencari. Coba muat ulang halaman.</p>'; });
+  }
+
+  function get(url, q) {
+    return fetch(url + (url.indexOf('?') > -1 ? '&' : '?') + 'q=' + encodeURIComponent(q), { headers: { 'X-WP-Nonce': cfg.nonce }, credentials: 'same-origin' })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error((j && j.message) || 'HTTP ' + r.status); return j; }); });
+  }
+
+  function publishPref() { try { return localStorage.getItem('autonime_publish') === '1'; } catch (e) { return false; } }
+
+  function anilist(q) {
+    alBox.innerHTML = '<b style="display:block;margin-bottom:4px;color:#1d2327">Hasil dari AniList</b>' +
+      (cfg.canPublish ? '<label style="display:block;margin-bottom:6px"><input type="checkbox" class="ani-ins-pub"' + (publishPref() ? ' checked' : '') + '> Langsung terbitkan anime yang diimpor (kalau tidak, disimpan sebagai draft dan kartunya belum tampil)</label>' : '') +
+      '<div class="ani-ins-alres">Mencari di AniList…</div><div class="ani-ins-msg"></div>';
+    var pub = alBox.querySelector('.ani-ins-pub');
+    if (pub) pub.onchange = function () { try { localStorage.setItem('autonime_publish', pub.checked ? '1' : '0'); } catch (e) {} };
+    var res = alBox.querySelector('.ani-ins-alres');
+    get(cfg.apiAnilist, q).then(function (items) {
+      res.innerHTML = '';
+      if (!items.length) { res.textContent = 'Di AniList juga tidak ditemukan.'; return; }
+      items.forEach(function (r) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        function paint() {
+          if (r.wp) { var on = picked.some(function (p) { return p.id === r.wp.id; }); b.className = 'button button-small'; b.textContent = on ? '✓ Dipilih' : 'Sudah ada · Pilih'; b.disabled = on; }
+          else { b.className = 'button button-small button-primary'; b.textContent = 'Impor'; }
+        }
+        b.onclick = function () {
+          if (r.wp) { pick(r.wp); paint(); return; }
+          if (busy) return;
+          busy = r.anilist; b.disabled = true; b.textContent = 'Mengimpor…';
+          var msg = alBox.querySelector('.ani-ins-msg');
+          msg.className = 'ani-ins-msg'; msg.textContent = 'Mengambil data, cover, dan menerjemahkan sinopsis… biasanya 10–30 detik.';
+          fetch(cfg.apiImport, { method: 'POST', credentials: 'same-origin', headers: { 'X-WP-Nonce': cfg.nonce, 'Content-Type': 'application/json' }, body: JSON.stringify({ anilist: r.anilist, publish: !!(pub && pub.checked) }) })
+            .then(function (x) { return x.json().then(function (j) { if (!x.ok) throw new Error((j && j.message) || 'HTTP ' + x.status); return j; }); })
+            .then(function (it) { r.wp = it; pick(it); msg.textContent = '“' + it.title + '” ditambahkan ke database' + (it.status === 'publish' ? '.' : ' sebagai draft.'); })
+            .catch(function (e) { msg.className = 'ani-ins-msg ani-ins-err'; msg.textContent = 'Import gagal: ' + e.message; })
+            .then(function () { busy = 0; b.disabled = false; paint(); });
+        };
+        paint();
+        res.appendChild(row({ title: r.title, alt: r.alt, meta: r.meta, cover: r.cover }, b));
+      });
+    }).catch(function (e) { res.innerHTML = '<span class="ani-ins-err">' + esc(e.message) + '</span>'; });
   }
 
   function chips() {
@@ -96,7 +160,7 @@
       c.innerHTML = esc((i + 1) + '. ' + it.title);
       var x = document.createElement('button');
       x.type = 'button'; x.textContent = '×'; x.setAttribute('aria-label', 'Hapus');
-      x.onclick = function () { picked.splice(i, 1); chips(); search(); };
+      x.onclick = function () { picked.splice(i, 1); chips(); };
       c.appendChild(x);
       chosenBox.appendChild(c);
     });
@@ -133,7 +197,7 @@
     if (!modal) build();
     editorId = id || window.wpActiveEditor || 'content';
     picked = []; chips();
-    input.value = ''; list.innerHTML = '';
+    input.value = ''; list.innerHTML = ''; alBox.innerHTML = '';
     modal.querySelector('.ani-ins-label').value = '';
     modal.style.display = 'flex';
     setTimeout(function () { input.focus(); }, 30);

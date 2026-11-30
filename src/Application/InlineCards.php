@@ -128,6 +128,7 @@ class InlineCards {
 			PXA_VERSION,
 			true
 		);
+		wp_add_inline_script( 'autonime-block-card', 'window.AutonimeBlock=' . wp_json_encode( array( 'canPublish' => current_user_can( 'publish_posts' ) ) ) . ';', 'before' );
 		register_block_type( self::BLOCK, array(
 			'api_version'     => 3,
 			'title'           => 'Kartu Anime',
@@ -173,6 +174,120 @@ class InlineCards {
 				'ids' => array( 'type' => 'string', 'default' => '' ),
 			),
 		) );
+		register_rest_route( 'autonime/v1', '/anilist', array(
+			'methods'             => 'GET',
+			'callback'            => array( $this, 'rest_anilist' ),
+			'permission_callback' => function () {
+				return current_user_can( 'edit_posts' );
+			},
+			'args'                => array( 'q' => array( 'type' => 'string', 'default' => '' ) ),
+		) );
+		register_rest_route( 'autonime/v1', '/impor', array(
+			'methods'             => 'POST',
+			'callback'            => array( $this, 'rest_import' ),
+			'permission_callback' => function () {
+				return current_user_can( 'edit_posts' );
+			},
+			'args'                => array(
+				'anilist' => array( 'type' => 'integer', 'required' => true ),
+				'publish' => array( 'type' => 'boolean', 'default' => false ),
+			),
+		) );
+	}
+
+	const ANILIST_SEARCH = '
+query ($q: String) {
+  Page (perPage: 10) {
+    media (search: $q, type: ANIME, sort: SEARCH_MATCH) {
+      id isAdult format season seasonYear episodes
+      title { romaji english native }
+      coverImage { medium }
+    }
+  }
+}';
+
+	/** post ID anime di website untuk ID AniList (atau 0) */
+	private static function wp_id_for( $anilist_id ) {
+		$found = get_posts( array(
+			'post_type'      => ContentTypes::post_type(),
+			'post_status'    => array( 'publish', 'draft', 'pending', 'future', 'private' ),
+			'meta_key'       => 'animeID',
+			'meta_value'     => (int) $anilist_id,
+			'fields'         => 'ids',
+			'posts_per_page' => 1,
+			'no_found_rows'  => true,
+		) );
+		return $found ? (int) $found[0] : 0;
+	}
+
+	public function rest_anilist( $req ) {
+		$q = trim( (string) $req['q'] );
+		if ( mb_strlen( $q ) < 2 ) {
+			return array();
+		}
+		$data = Anilist::request( self::ANILIST_SEARCH, array( 'q' => $q ) );
+		if ( ! $data ) {
+			return new \WP_Error( 'anilist', Anilist::$last_error ? Anilist::$last_error : 'AniList tidak bisa dihubungi', array( 'status' => 502 ) );
+		}
+		$season = array( 'WINTER' => 'Winter', 'SPRING' => 'Spring', 'SUMMER' => 'Summer', 'FALL' => 'Fall' );
+		$out = array();
+		foreach ( (array) $data->Page->media as $m ) {
+			if ( ! empty( $m->isAdult ) ) {
+				continue;
+			}
+			$wp = self::wp_id_for( $m->id );
+			$out[] = array(
+				'anilist' => (int) $m->id,
+				'title'   => (string) $m->title->romaji,
+				'alt'     => trim( implode( ' · ', array_filter( array( (string) $m->title->english, (string) $m->title->native ) ) ) ),
+				'meta'    => implode( ' · ', array_filter( array(
+					(string) $m->format,
+					trim( ( isset( $season[ (string) $m->season ] ) ? $season[ (string) $m->season ] : '' ) . ' ' . $m->seasonYear ),
+					$m->episodes ? $m->episodes . ' ep' : '',
+				) ) ),
+				'cover'   => isset( $m->coverImage->medium ) ? (string) $m->coverImage->medium : '',
+				'wp'      => $wp ? self::item( $wp ) : null,
+			);
+		}
+		return $out;
+	}
+
+	public function rest_import( $req ) {
+		$aid = absint( $req['anilist'] );
+		if ( ! $aid ) {
+			return new \WP_Error( 'bad', 'ID AniList kosong', array( 'status' => 400 ) );
+		}
+		$existing = self::wp_id_for( $aid );
+		if ( $existing ) {
+			return self::item( $existing );
+		}
+		if ( function_exists( 'set_time_limit' ) ) {
+			@set_time_limit( 120 );
+		}
+		$data = Anilist::get_import_data( $aid );
+		if ( ! $data ) {
+			return new \WP_Error( 'anilist', Anilist::$last_error ? Anilist::$last_error : 'Gagal mengambil data dari AniList', array( 'status' => 502 ) );
+		}
+		$publish = ! empty( $req['publish'] ) && current_user_can( 'publish_posts' );
+		try {
+			$importer = new ViewPage();
+			$res = $importer->do_import( wp_slash( $data ), array(
+				'author' => get_current_user_id(),
+				'status' => $publish ? 'publish' : 'draft',
+			) );
+		} catch ( \Throwable $e ) {
+			return new \WP_Error( 'import', $e->getMessage(), array( 'status' => 500 ) );
+		}
+		$id = ! empty( $res['id'] ) ? (int) $res['id'] : self::wp_id_for( $aid );
+		if ( ! $id ) {
+			return new \WP_Error( 'import', ! empty( $res['message'] ) ? $res['message'] : 'Import gagal', array( 'status' => 500 ) );
+		}
+		// supaya Auto Import tidak mencoba menarik anime ini lagi
+		$seen = get_option( AutoImport::OPT_SEEN, array() );
+		$seen = is_array( $seen ) ? $seen : array();
+		$seen[ $aid ] = 1;
+		update_option( AutoImport::OPT_SEEN, $seen, false );
+		return self::item( $id );
 	}
 
 	private static function item( $id ) {
@@ -240,7 +355,10 @@ class InlineCards {
 	public function enqueue_classic_assets() {
 		wp_enqueue_script( 'autonime-classic-insert', PXA_PLUGIN_URL . 'src/classic-insert.js', array(), PXA_VERSION, true );
 		wp_localize_script( 'autonime-classic-insert', 'AutonimeInsert', array(
-			'api'   => esc_url_raw( rest_url( 'autonime/v1/cari' ) ),
+			'api'        => esc_url_raw( rest_url( 'autonime/v1/cari' ) ),
+			'apiAnilist' => esc_url_raw( rest_url( 'autonime/v1/anilist' ) ),
+			'apiImport'  => esc_url_raw( rest_url( 'autonime/v1/impor' ) ),
+			'canPublish' => current_user_can( 'publish_posts' ),
 			'nonce' => wp_create_nonce( 'wp_rest' ),
 		) );
 	}

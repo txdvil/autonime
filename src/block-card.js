@@ -32,35 +32,92 @@
     );
   }
 
+  function AnilistBox(props) {
+    var q = props.q;
+    var canPublish = !!(window.AutonimeBlock && window.AutonimeBlock.canPublish);
+    var _r = useState(null), res = _r[0], setRes = _r[1];
+    var _l = useState(false), loading = _l[0], setLoading = _l[1];
+    var _e = useState(''), err = _e[0], setErr = _e[1];
+    var _i = useState(0), busy = _i[0], setBusy = _i[1];
+    var _p = useState(function () { try { return localStorage.getItem('autonime_publish') === '1'; } catch (e) { return false; } }), pub = _p[0], setPub = _p[1];
+
+    useEffect(function () { setRes(null); setErr(''); if (props.auto) go(); }, [q, props.auto]);
+
+    function go() {
+      if (q.trim().length < 2) return;
+      setLoading(true); setErr('');
+      apiFetch({ path: '/autonime/v1/anilist?q=' + encodeURIComponent(q.trim()) })
+        .then(function (r) { setRes(r || []); })
+        .catch(function (e) { setErr((e && e.message) || 'AniList tidak bisa dihubungi'); })
+        .then(function () { setLoading(false); });
+    }
+    function setPublish(v) { setPub(v); try { localStorage.setItem('autonime_publish', v ? '1' : '0'); } catch (e) {} }
+    function imp(r) {
+      setBusy(r.anilist); setErr('');
+      apiFetch({ path: '/autonime/v1/impor', method: 'POST', data: { anilist: r.anilist, publish: pub } })
+        .then(function (it) {
+          setRes((res || []).map(function (x) { return x.anilist === r.anilist ? Object.assign({}, x, { wp: it }) : x; }));
+          props.onAdd(it);
+        })
+        .catch(function (e) { setErr((e && e.message) || 'Import gagal'); })
+        .then(function () { setBusy(0); });
+    }
+
+    if (q.trim().length < 2) return null;
+    if (res === null && !loading) {
+      return el('div', { style: { marginTop: 10, fontSize: 12, color: '#757575' } }, 'Tidak ketemu? ',
+        el(c.Button, { variant: 'link', onClick: go }, 'Cari di AniList & tambahkan ke database'),
+        err ? el('div', { style: { color: '#B32D2E' } }, err) : null);
+    }
+    return el('div', { style: { marginTop: 12, paddingTop: 10, borderTop: '1px dashed #DCDCDE' } },
+      el('div', { style: { fontWeight: 600, fontSize: 12, marginBottom: 6 } }, 'Hasil dari AniList'),
+      canPublish ? el(c.CheckboxControl, { label: 'Langsung terbitkan anime yang diimpor (kalau tidak, disimpan sebagai draft dan kartunya belum tampil)', checked: pub, onChange: setPublish, __nextHasNoMarginBottom: true }) : null,
+      loading ? el('div', { style: { padding: 8 } }, el(c.Spinner)) : null,
+      err ? el('p', { style: { color: '#B32D2E', fontSize: 12 } }, err) : null,
+      res && !res.length ? el('p', { style: { color: '#757575', fontSize: 12 } }, 'Di AniList juga tidak ditemukan.') : null,
+      res && res.length ? el('div', { style: { maxHeight: 300, overflowY: 'auto' } }, res.map(function (r) {
+        var picked = r.wp && props.ids.indexOf(r.wp.id) !== -1;
+        var action = r.wp
+          ? el(c.Button, { variant: 'secondary', size: 'small', disabled: picked, onClick: function () { props.onAdd(r.wp); } }, picked ? '✓ Dipilih' : 'Sudah ada · Pilih')
+          : el(c.Button, { variant: 'primary', size: 'small', isBusy: busy === r.anilist, disabled: !!busy, onClick: function () { imp(r); } }, busy === r.anilist ? 'Mengimpor…' : 'Impor');
+        return el(Row, { key: r.anilist, item: { title: r.title, alt: r.alt, meta: r.meta, cover: r.cover, status: 'publish' }, actions: action });
+      })) : null,
+      busy ? el('p', { style: { fontSize: 12, color: '#757575' } }, 'Mengambil data, cover, dan menerjemahkan sinopsis… biasanya 10–30 detik.') : null
+    );
+  }
+
   function Search(props) {
     var _q = useState(''), q = _q[0], setQ = _q[1];
     var _r = useState([]), results = _r[0], setResults = _r[1];
     var _l = useState(false), loading = _l[0], setLoading = _l[1];
+    var _d = useState(''), doneQ = _d[0], setDoneQ = _d[1];
     var timer = useRef(null);
 
     useEffect(function () {
       clearTimeout(timer.current);
-      if (q.trim().length < 2) { setResults([]); return; }
+      if (q.trim().length < 2) { setResults([]); setDoneQ(''); return; }
       timer.current = setTimeout(function () {
         setLoading(true);
-        apiFetch({ path: '/autonime/v1/cari?q=' + encodeURIComponent(q.trim()) })
+        var qq = q.trim();
+        apiFetch({ path: '/autonime/v1/cari?q=' + encodeURIComponent(qq) })
           .then(function (r) { setResults(r || []); })
           .catch(function () { setResults([]); })
-          .then(function () { setLoading(false); });
+          .then(function () { setLoading(false); setDoneQ(qq); });
       }, 300);
     }, [q]);
 
     return el('div', null,
       el(c.TextControl, { label: 'Cari anime', value: q, onChange: setQ, placeholder: 'Ketik judul romaji, Inggris, atau Jepang…', __nextHasNoMarginBottom: true, __next40pxDefaultSize: true }),
       loading ? el('div', { style: { padding: 8 } }, el(c.Spinner)) : null,
-      !loading && q.trim().length >= 2 && !results.length ? el('p', { style: { color: '#757575', fontSize: 12 } }, 'Tidak ditemukan. Anime harus sudah ada di database (Anime API).') : null,
+      !loading && doneQ && !results.length ? el('p', { style: { color: '#757575', fontSize: 12 } }, 'Belum ada di database website.') : null,
       results.length ? el('div', { style: { maxHeight: 300, overflowY: 'auto', marginTop: 8 } }, results.map(function (it) {
         var picked = props.ids.indexOf(it.id) !== -1;
         return el(Row, { key: it.id, item: it, actions: el(c.Button, {
           variant: picked ? 'secondary' : 'primary', size: 'small',
           onClick: function () { picked ? props.onRemove(it.id) : props.onAdd(it); }
         }, picked ? '✓ Dipilih' : 'Tambah') });
-      })) : null
+      })) : null,
+      doneQ && !loading ? el(AnilistBox, { q: doneQ, auto: !results.length, ids: props.ids, onAdd: props.onAdd }) : null
     );
   }
 
@@ -81,7 +138,7 @@
     }, [ids.join(',')]);
 
     function add(it) {
-      if (ids.length >= 12) return;
+      if (ids.length >= 12 || ids.indexOf(it.id) !== -1) return;
       var n = Object.assign({}, info); n[it.id] = it; setInfo(n);
       set({ ids: ids.concat([it.id]) });
     }

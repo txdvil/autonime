@@ -8,6 +8,8 @@ Plugin WordPress untuk gwigwi.com: import anime dari AniList (manual & terjadwal
 - **Editor klasik / Text Editor Elementor:** tombol **Sisipkan Anime** di samping *Add Media*.
 - **Manual:** `[anime_card id="123"]` atau `[anime_card id="123,456" judul="Anime Musim Ini"]`.
 
+Kalau anime belum ada di database, cari di AniList langsung dari kotak pencarian lalu klik **Impor** (pakai proses import yang sama dengan Auto Import). Anime disimpan sebagai draft, atau langsung terbit kalau opsi *Langsung terbitkan* dicentang.
+
 Anime yang sudah disisipkan tidak diulang di kartu akhir artikel. Hanya anime berstatus terbit yang tampil ke pengunjung.
 
 ## Update otomatis
