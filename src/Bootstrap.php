@@ -14,6 +14,7 @@ class Bootstrap{
 			Application\Translator::class,
 			Application\ArticleCards::class,
 			Application\InlineCards::class,
+			Application\Completeness::class,
 			Application\GithubUpdater::class
 		];
 	}

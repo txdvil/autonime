@@ -21,6 +21,7 @@ class Anilist {
 query ($id: Int) {
   Media (id: $id) {
     id
+    idMal
     startDate { year month day }
     format
     source
@@ -266,6 +267,7 @@ query ($page: Int, $perPage: Int, $season: MediaSeason, $seasonYear: Int, $statu
 
 		return array(
 			'animeID'        => $media->id,
+			'idMal'          => isset( $media->idMal ) ? (int) $media->idMal : 0,
 			'imageCover'     => $media->coverImage ? (string) $media->coverImage->extraLarge : '',
 			'imageBanner'    => (string) $media->bannerImage,
 			'romaji'         => (string) $media->title->romaji,
