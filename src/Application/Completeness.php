@@ -289,7 +289,7 @@ class Completeness {
 					$cur = get_post_meta( $id, self::k( 'sinopsis', 'sinopsis' ), true );
 					$txt = self::blank( $cur ) ? (string) $d['sinopsis'] : $cur;
 					if ( ! self::blank( $txt ) ) {
-						$tr = Translator::synopsis( $txt );
+						$tr = self::translate_note( $txt, $notes );
 						if ( ! self::blank( $tr ) && ( self::blank( $cur ) || $tr !== $cur ) ) {
 							self::set_meta( $id, 'sinopsis', 'sinopsis', $tr );
 							if ( ! Translator::looks_english( $tr ) ) { $mark( 'sinopsis', self::blank( $cur ) ? $src : 'terjemahan' ); }
@@ -302,17 +302,35 @@ class Completeness {
 			$notes[] = 'Anime ini tidak punya ID AniList, jadi tidak bisa ditarik ulang.';
 		}
 
+		// sinopsis sudah ada tapi masih bahasa Inggris, dan belum sempat diterjemahkan lewat jalur AniList
+		$cur_sin = get_post_meta( $id, self::k( 'sinopsis', 'sinopsis' ), true );
+		if ( $need( 'sinopsis' ) && ! self::blank( $cur_sin ) && Translator::looks_english( $cur_sin ) && ! preg_grep( '/^(Sinopsis|Terjemahan)/', $notes ) ) {
+			$tr = self::translate_note( $cur_sin, $notes );
+			if ( $tr !== $cur_sin && ! Translator::looks_english( $tr ) ) {
+				self::set_meta( $id, 'sinopsis', 'sinopsis', $tr );
+				$mark( 'sinopsis', 'terjemahan' );
+			}
+		}
+
 		/* ---------- 3. MyAnimeList (Jikan) ---------- */
 		$left = array_filter( $c, function ( $f, $k ) { return ! $f[2] && 'copyright' !== $k; }, ARRAY_FILTER_USE_BOTH );
 		if ( $use_jikan && $left ) {
 			if ( ! $mal ) {
 				$notes[] = 'MyAnimeList: anime ini tidak punya ID MAL di AniList.';
 			} else {
-				$r = wp_remote_get( self::JIKAN . $mal . '/full', array( 'timeout' => 25, 'headers' => array( 'Accept' => 'application/json' ) ) );
+				$r = self::jikan_get( $mal );
 				$code = is_wp_error( $r ) ? 0 : (int) wp_remote_retrieve_response_code( $r );
 				$j = 200 === $code ? json_decode( wp_remote_retrieve_body( $r ), true ) : null;
 				if ( empty( $j['data'] ) ) {
-					$notes[] = 'MyAnimeList: ' . ( is_wp_error( $r ) ? $r->get_error_message() : ( 429 === $code ? 'batas request Jikan, coba lagi sebentar' : 'HTTP ' . $code ) );
+					if ( is_wp_error( $r ) ) {
+						$notes[] = 'MyAnimeList (Jikan) sedang tidak bisa dihubungi (' . $r->get_error_message() . '). Data dari AniList tetap diisi. Jadwal otomatis akan mencoba lagi nanti, atau klik Isi otomatis lagi beberapa saat lagi.';
+					} elseif ( 429 === $code ) {
+						$notes[] = 'MyAnimeList (Jikan): batas request tercapai, coba lagi sebentar.';
+					} elseif ( 404 === $code ) {
+						$notes[] = 'MyAnimeList: anime dengan ID MAL ' . $mal . ' tidak ditemukan.';
+					} else {
+						$notes[] = 'MyAnimeList (Jikan) sedang bermasalah (HTTP ' . $code . '), coba lagi nanti.';
+					}
 				} else {
 					$a = $j['data'];
 					$src = 'MyAnimeList';
@@ -364,7 +382,7 @@ class Completeness {
 						if ( self::has_terms( $id, $tx['format'] ) && self::has_terms( $id, $tx['season'] ) && self::has_terms( $id, $tx['year'] ) ) { $mark( 'musim', $src ); }
 					}
 					if ( $need( 'sinopsis' ) && self::blank( get_post_meta( $id, self::k( 'sinopsis', 'sinopsis' ), true ) ) && ! empty( $a['synopsis'] ) ) {
-						$tr = Translator::synopsis( $a['synopsis'] );
+						$tr = self::translate_note( $a['synopsis'], $notes );
 						self::set_meta( $id, 'sinopsis', 'sinopsis', $tr );
 						if ( ! Translator::looks_english( $tr ) ) { $mark( 'sinopsis', $src ); }
 						else { $filled['Sinopsis (bahasa Inggris, belum diterjemahkan)'] = $src; }
@@ -376,6 +394,39 @@ class Completeness {
 		update_post_meta( $id, self::META_TS, time() );
 		clean_post_cache( $id );
 		return array( 'filled' => $filled, 'notes' => $notes );
+	}
+
+	/** Jikan: paksa IPv4 (rute IPv6 VPS sering bermasalah), connect timeout lebih longgar, 1× ulang */
+	private static function jikan_get( $mal ) {
+		$force_v4 = function ( $h, $args, $url ) {
+			if ( false !== strpos( $url, 'api.jikan.moe' ) && defined( 'CURL_IPRESOLVE_V4' ) ) {
+				curl_setopt( $h, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4 );
+				curl_setopt( $h, CURLOPT_CONNECTTIMEOUT, 20 );
+			}
+		};
+		add_action( 'http_api_curl', $force_v4, 10, 3 );
+		$args = array( 'timeout' => 30, 'headers' => array( 'Accept' => 'application/json' ), 'user-agent' => 'Autonime/' . PXA_VERSION . '; ' . home_url() );
+		$r = wp_remote_get( self::JIKAN . (int) $mal . '/full', $args );
+		$code = is_wp_error( $r ) ? 0 : (int) wp_remote_retrieve_response_code( $r );
+		if ( is_wp_error( $r ) || 429 === $code || $code >= 500 ) {
+			sleep( 2 );
+			$r = wp_remote_get( self::JIKAN . (int) $mal . '/full', $args );
+		}
+		remove_action( 'http_api_curl', $force_v4, 10 );
+		return $r;
+	}
+
+	/** Terjemahkan sinopsis; kalau gagal, catat alasannya */
+	private static function translate_note( $text, &$notes ) {
+		if ( ! Translator::can_translate() ) {
+			$notes[] = 'Sinopsis masih bahasa Inggris karena terjemahan belum diatur. Isi API key di Anime API → Terjemahan.';
+			return $text;
+		}
+		$tr = Translator::synopsis( $text );
+		if ( $tr === $text || Translator::looks_english( $tr ) ) {
+			$notes[] = 'Terjemahan sinopsis gagal' . ( Translator::$last_error ? ': ' . Translator::$last_error : '' ) . '. Coba lagi, atau cek Anime API → Terjemahan → Tes terjemahan.';
+		}
+		return $tr;
 	}
 
 	/* ================= layar edit ================= */
