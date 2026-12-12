@@ -217,7 +217,7 @@ class ArticleCards {
 			return array( 'ids' => array(), 'manual' => array() );
 		}
 		$s   = self::settings();
-		$ver = get_option( 'autonime_title_index_ver', 0 ) . '|' . $post->post_modified_gmt . '|' . md5( wp_json_encode( array( $s['by_title'], $s['by_tag'], $s['min_len'], $s['ignore'], $s['min_count'], 2 ) ) );
+		$ver = get_option( 'autonime_title_index_ver', 0 ) . '|' . $post->post_modified_gmt . '|' . md5( wp_json_encode( array( $s['by_title'], $s['by_tag'], $s['min_len'], $s['ignore'], $s['min_count'], 3 ) ) );
 		$cache = get_post_meta( $post_id, self::META, true );
 		if ( is_array( $cache ) && isset( $cache['v'], $cache['manual'] ) && $cache['v'] === $ver ) {
 			return array( 'ids' => $cache['ids'], 'manual' => $cache['manual'] );
@@ -258,8 +258,8 @@ class ArticleCards {
 						continue;
 					}
 					// harus kata utuh, bukan potongan kata lain; dan cukup sering disebut
-					$hits = preg_match_all( '/(?<![\p{L}\p{N}])' . preg_quote( $t, '/' ) . '(?![\p{L}\p{N}])/iu', $text );
-					$in_title = false !== mb_stripos( $post->post_title, $t );
+					$hits = self::count_hits( $text, $t );
+					$in_title = $hits && self::count_hits( ' ' . $post->post_title . ' ', $t ) > 0;
 					if ( $hits && ( $in_title || $hits >= max( 1, (int) $s['min_count'] ) ) ) {
 						$found[ $aid ] = $pos;
 						break;
@@ -286,6 +286,49 @@ class ArticleCards {
 		$manual_ids = array_keys( array_filter( $found, function ( $p ) { return $p < -500; } ) );
 		update_post_meta( $post_id, self::META, array( 'v' => $ver, 'ids' => $ids, 'manual' => $manual_ids ) );
 		return array( 'ids' => $ids, 'manual' => $manual_ids );
+	}
+
+	/** Kata umum di depan judul yang tidak membuat judul itu jadi bagian nama lain ("anime Rebirth", "Season 2"). */
+	const LEAD_WORDS = array( 'anime', 'film', 'movie', 'serial', 'series', 'season', 'musim', 'judul', 'manga', 'donghua', 'ova', 'ona', 'tv', 'versi', 'adaptasi', 'the', 'a', 'an' );
+
+	/**
+	 * Jumlah kemunculan judul sebagai kata utuh. Judul satu kata (mis. "Rebirth", "Another", "Monster")
+	 * tidak dihitung bila menempel pada kata berhuruf kapital/angka romawi/angka di depan atau di belakangnya,
+	 * karena itu bagian nama lain (mis. "Final Fantasy VII Rebirth", "Resident Evil Requiem").
+	 */
+	public static function count_hits( $text, $t ) {
+		if ( ! preg_match_all( '/(?<![\p{L}\p{N}])' . preg_quote( $t, '/' ) . '(?![\p{L}\p{N}])/iu', $text, $m, PREG_OFFSET_CAPTURE ) ) {
+			return 0;
+		}
+		if ( preg_match( '/\s/u', trim( $t ) ) ) {
+			return count( $m[0] ); // judul beberapa kata sudah cukup spesifik
+		}
+		$n = 0;
+		foreach ( $m[0] as $hit ) {
+			$off    = $hit[1];
+			$before = substr( $text, max( 0, $off - 60 ), $off - max( 0, $off - 60 ) );
+			$after  = substr( $text, $off + strlen( $hit[0] ), 60 );
+			$part   = false;
+			// kata tepat di depan (dipisah spasi/tanda hubung saja, bukan titik/koma)
+			if ( preg_match( '/([\p{L}\p{N}][\p{L}\p{N}\'’]*)[ \x{00A0}\-:]+$/u', $before, $bm ) ) {
+				$w = $bm[1];
+				if ( preg_match( '/^([IVX]+|[0-9]+)$/', $w ) ) {
+					$part = true; // "VII Rebirth", "2 Rebirth"
+				} elseif ( preg_match( '/^\p{Lu}/u', $w ) && ! in_array( mb_strtolower( $w ), self::LEAD_WORDS, true ) ) {
+					// Kata berkapital di depan = bagian nama, kecuali kata itu sekadar awal kalimat.
+					$sentence_start = (bool) preg_match( '/(^\s*|[.!?…"“”»]\s+|\n\s*)' . preg_quote( $w, '/' ) . '[ \x{00A0}\-:]+$/u', $before );
+					$part           = ! $sentence_start;
+				}
+			}
+			// kata tepat di belakang berhuruf kapital (mis. "Rebirth Of The ...", "Monster Hunter")
+			if ( ! $part && preg_match( '/^[ \x{00A0}\-:]+(\p{Lu}[\p{L}\p{N}]*|[IVX]+\b|[0-9]+)/u', $after, $am ) ) {
+				$part = ! in_array( mb_strtolower( $am[1] ), array( 'season', 'musim' ), true );
+			}
+			if ( ! $part ) {
+				$n++;
+			}
+		}
+		return $n;
 	}
 
 	/** Anime terkait untuk widget: yang disebut dulu, lalu yang bertag sama. */
