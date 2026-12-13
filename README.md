@@ -18,6 +18,14 @@ Anime yang sudah disisipkan tidak diulang di kartu akhir artikel. Hanya anime be
 - Tombol **Isi data kosong otomatis**: tarik ulang dari AniList, lalu sisanya dari MyAnimeList (Jikan). Hanya kolom kosong yang diisi.
 - Menu **Anime API → Kelengkapan Data**: daftar draft yang belum lengkap, isi massal, dan jadwal otomatis (2× sehari).
 
+## Anime yang disebut di artikel
+
+Auto Import bisa memprioritaskan anime yang disebut di artikel GwiGwi tapi belum ada di database. Judul diambil dari subjudul artikel dan dikenali AI (Claude), lalu dicocokkan ketat ke AniList. Aktifkan sumber **Disebut di artikel GwiGwi** di **Anime API → Auto Import**.
+
+## Router AI (Classai)
+
+Di **Anime API → Terjemahan**, isi **Base URL** (mis. `https://router.classai.id`) untuk memakai router yang kompatibel dengan Anthropic Messages, bukan API resmi. Berlaku untuk terjemahan sinopsis dan pengenal judul anime.
+
 ## Update otomatis
 
 Plugin memeriksa rilis terbaru di repo ini (`Update URI` di header plugin). Setiap rilis baru muncul sebagai "Update tersedia" di **Dashboard → Plugins**, dan bisa diupdate otomatis dengan **Enable auto-updates**.

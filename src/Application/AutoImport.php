@@ -29,6 +29,8 @@ class AutoImport {
 			'custom_year'   => (int) gmdate( 'Y' ),
 			'cov_from'      => 2015,
 			'cov_to'        => 0,
+			'mention_ai'    => 1,
+			'mention_days'  => 180,
 		);
 	}
 
@@ -48,6 +50,7 @@ class AutoImport {
 
 	public static function source_labels() {
 		return array(
+			'mentions'       => 'Disebut di artikel GwiGwi (diprioritaskan)',
 			'current_season' => 'Anime musim ini',
 			'next_season'    => 'Anime musim depan (upcoming)',
 			'airing'         => 'Sedang tayang (semua musim)',
@@ -169,9 +172,46 @@ class AutoImport {
 		$importer  = new ViewPage();
 		$stop      = false;
 
+		// 0) anime yang disebut di artikel GwiGwi: pindai artikel, cocokkan ke AniList, impor lebih dulu
+		if ( in_array( 'mentions', (array) $s['sources'], true ) && empty( $override['season'] ) ) {
+			$scan = MentionScanner::scan( 20 );
+			$res  = MentionScanner::resolve( 8 );
+			foreach ( array( $scan['error'], $res['error'] ) as $e ) {
+				if ( $e ) {
+					$errors[] = $e;
+				}
+			}
+			foreach ( MentionScanner::importable() as $e ) {
+				if ( $stop || count( $imported ) >= $max ) {
+					break;
+				}
+				$aid = (int) $e['aid'];
+				if ( isset( $seen[ $aid ] ) ) {
+					MentionScanner::mark_aid( $aid, 'seen' );
+					continue;
+				}
+				sleep( 2 );
+				$r = self::import_one( $aid, $trigger, $s, $author, $importer );
+				$seen[ $aid ] = 1;
+				if ( $r['ok'] ) {
+					$imported[] = array( 'id' => $r['id'], 'title' => $r['title'] . ' (disebut di ' . (int) $e['count'] . ' artikel)' );
+				} elseif ( $r['error'] ) {
+					$errors[] = $r['error'];
+					if ( Anilist::$rate_limited ) {
+						$stop = true;
+					}
+				} else {
+					$skipped++;
+				}
+			}
+		}
+
 		foreach ( (array) $s['sources'] as $source ) {
 			if ( $stop || count( $imported ) >= $max ) {
 				break;
+			}
+			if ( 'mentions' === $source ) {
+				continue;
 			}
 			// maksimal 3 halaman (150 anime) per sumber per jalan
 			for ( $page = 1; $page <= 3; $page++ ) {
@@ -244,6 +284,53 @@ class AutoImport {
 
 		delete_transient( self::LOCK );
 		return array( 'imported' => $imported, 'errors' => $errors, 'skipped' => $skipped );
+	}
+
+	/**
+	 * Impor satu anime berdasarkan ID AniList (dipakai antrean "disebut di artikel").
+	 * @return array ok, id, title, error
+	 */
+	public static function import_one( $aid, $trigger = 'manual', $s = null, $author = 0, $importer = null ) {
+		$s = $s ? $s : self::get_settings();
+		$post_type = get_option( 'ani_post_type' ) ? get_option( 'ani_post_type' ) : 'anime';
+		if ( ! $author ) {
+			$author = (int) $s['author'];
+			if ( ! $author || ! get_userdata( $author ) ) {
+				$admins = get_users( array( 'role' => 'administrator', 'number' => 1, 'fields' => 'ID' ) );
+				$author = $admins ? (int) $admins[0] : 0;
+			}
+		}
+		if ( self::already_exists( $aid, '', $post_type ) ) {
+			MentionScanner::mark_aid( $aid, 'exists' );
+			return array( 'ok' => false, 'id' => 0, 'title' => '', 'error' => '' );
+		}
+		$data = Anilist::get_import_data( $aid );
+		if ( ! $data ) {
+			return array( 'ok' => false, 'id' => 0, 'title' => '', 'error' => 'ID ' . $aid . ': ' . Anilist::$last_error );
+		}
+		$importer = $importer ? $importer : new ViewPage();
+		try {
+			$res = $importer->do_import( wp_slash( $data ), array(
+				'author' => $author,
+				'status' => ( 'pending' === $s['status'] ) ? 'pending' : 'draft',
+				'auto'   => true,
+			) );
+		} catch ( \Throwable $e ) {
+			return array( 'ok' => false, 'id' => 0, 'title' => $data['romaji'], 'error' => $data['romaji'] . ': ' . $e->getMessage() );
+		}
+		$seen = get_option( self::OPT_SEEN, array() );
+		$seen = is_array( $seen ) ? $seen : array();
+		$seen[ (int) $aid ] = 1;
+		update_option( self::OPT_SEEN, $seen, false );
+		if ( ! empty( $res['id'] ) && 'Sukses Input' === $res['message'] ) {
+			MentionScanner::mark_aid( $aid, 'imported' );
+			if ( 'manual' === $trigger ) {
+				self::log( 'manual', array( array( 'id' => (int) $res['id'], 'title' => $data['romaji'] ) ), 0, array(), 'disebut di artikel' );
+			}
+			return array( 'ok' => true, 'id' => (int) $res['id'], 'title' => $data['romaji'], 'error' => '' );
+		}
+		MentionScanner::mark_aid( $aid, 'exists' );
+		return array( 'ok' => false, 'id' => 0, 'title' => $data['romaji'], 'error' => '' );
 	}
 
 	/** Cek apakah anime sudah ada (berdasarkan animeID atau judul), termasuk draft & sampah. */
@@ -374,6 +461,8 @@ class AutoImport {
 			'custom_season' => ( isset( $in['custom_season'] ) && array_key_exists( $in['custom_season'], self::season_labels() ) ) ? $in['custom_season'] : 'WINTER',
 			'cov_from'      => (int) self::get_settings()['cov_from'],
 			'cov_to'        => (int) self::get_settings()['cov_to'],
+			'mention_ai'    => empty( $in['mention_ai'] ) ? 0 : 1,
+			'mention_days'  => max( 7, min( 3650, (int) ( isset( $in['mention_days'] ) ? $in['mention_days'] : 180 ) ) ),
 			'custom_year'   => ( isset( $in['custom_year'] ) && in_array( (int) $in['custom_year'], self::year_options(), true ) ) ? (int) $in['custom_year'] : (int) current_time( 'Y' ),
 		);
 		update_option( self::OPT, $s );
@@ -823,6 +912,14 @@ class AutoImport {
 							<label style="display:block"><input type="checkbox" name="email" value="1" <?php checked( $s['email'] ); ?>> Kirim email ke <?php echo esc_html( get_option( 'admin_email' ) ); ?> kalau ada draft baru</label>
 						</td>
 					</tr>
+					<tr>
+						<th scope="row">Disebut di artikel</th>
+						<td>
+							<label style="display:block"><input type="checkbox" name="mention_ai" value="1" <?php checked( ! empty( $s['mention_ai'] ) ); ?>> Kenali judul anime dengan AI (Claude, memakai API key di menu Terjemahan)</label>
+							<p class="description" style="margin:4px 0 8px 24px">Tanpa AI, judul hanya diambil dari subjudul artikel (H2/H3). Biaya AI kecil: 10 artikel per permintaan.</p>
+							<label>Pindai artikel sampai <input type="number" name="mention_days" min="7" max="3650" value="<?php echo (int) $s['mention_days']; ?>" style="width:80px"> hari ke belakang</label>
+						</td>
+					</tr>
 				</table>
 				<?php submit_button( 'Simpan Pengaturan' ); ?>
 			</form>
@@ -854,6 +951,8 @@ class AutoImport {
 				<?php endforeach; endif; ?>
 				</tbody>
 			</table>
+
+			<?php MentionScanner::render_section(); ?>
 
 			<?php $this->render_coverage(); ?>
 

@@ -15,6 +15,7 @@ class Bootstrap{
 			Application\ArticleCards::class,
 			Application\InlineCards::class,
 			Application\Completeness::class,
+			Application\MentionScanner::class,
 			Application\GithubUpdater::class
 		];
 	}

@@ -22,6 +22,7 @@ class Translator {
 			'engine'       => 'claude',
 			'claude_key'   => '',
 			'claude_model' => 'claude-haiku-5-5',
+			'claude_base'  => '', // kosong = API resmi Anthropic; atau router kompatibel, mis. https://router.classai.id
 			'roles'        => 1,
 			'genres'       => 0,
 			'auto_old'     => 0,
@@ -72,6 +73,65 @@ class Translator {
 		return ( 'claude' === $s['engine'] && $s['claude_key'] ) || ( 'off' !== $s['engine'] && get_option( 'translator_key' ) );
 	}
 
+	/** Alamat endpoint Messages: API resmi Anthropic atau router (mis. Classai) */
+	public static function messages_url( $s = null ) {
+		$s = $s ? $s : self::settings();
+		$u = trim( (string) ( isset( $s['claude_base'] ) ? $s['claude_base'] : '' ) );
+		if ( '' === $u ) {
+			return 'https://api.anthropic.com/v1/messages';
+		}
+		$u = untrailingslashit( $u );
+		return ( preg_match( '~/v1$~', $u ) ? $u : $u . '/v1' ) . '/messages';
+	}
+
+	public static function provider_name( $s = null ) {
+		$s = $s ? $s : self::settings();
+		return empty( $s['claude_base'] ) ? 'Claude' : 'Claude (' . wp_parse_url( $s['claude_base'], PHP_URL_HOST ) . ')';
+	}
+
+	/**
+	 * Satu panggilan ke Claude (API resmi atau router). Dipakai terjemahan & pengenal judul anime.
+	 * @return string|\WP_Error teks jawaban
+	 */
+	public static function claude_request( $system, $user, $max_tokens = 2048 ) {
+		$s = self::settings();
+		if ( empty( $s['claude_key'] ) ) {
+			return new \WP_Error( 'no_key', 'API key Claude belum diisi (Anime API → Terjemahan)' );
+		}
+		$res = wp_remote_post( self::messages_url( $s ), array(
+			'timeout' => 60,
+			'headers' => array(
+				'x-api-key'         => $s['claude_key'],
+				'anthropic-version' => '2023-06-01',
+				'content-type'      => 'application/json',
+			),
+			'body'    => wp_json_encode( array(
+				'model'      => $s['claude_model'] ? $s['claude_model'] : 'claude-haiku-5-5',
+				'max_tokens' => $max_tokens,
+				'system'     => $system,
+				'messages'   => array( array( 'role' => 'user', 'content' => $user ) ),
+			) ),
+		) );
+		$name = self::provider_name( $s );
+		if ( is_wp_error( $res ) ) {
+			return new \WP_Error( 'http', $name . ': ' . $res->get_error_message() );
+		}
+		$code = (int) wp_remote_retrieve_response_code( $res );
+		$body = json_decode( wp_remote_retrieve_body( $res ), true );
+		if ( 200 !== $code || empty( $body['content'] ) ) {
+			$msg = isset( $body['error']['message'] ) ? $body['error']['message'] : ( isset( $body['message'] ) ? $body['message'] : 'HTTP ' . $code );
+			return new \WP_Error( 'api', $name . ': ' . $msg );
+		}
+		$out = '';
+		foreach ( (array) $body['content'] as $block ) {
+			if ( isset( $block['type'], $block['text'] ) && 'text' === $block['type'] ) {
+				$out .= $block['text'];
+			}
+		}
+		$out = trim( $out );
+		return '' !== $out ? $out : new \WP_Error( 'empty', $name . ': jawaban kosong' );
+	}
+
 	private static function claude( $text, $s ) {
 		$system = 'Kamu penerjemah untuk media pop culture Jepang berbahasa Indonesia (GwiGwi). '
 			. 'Terjemahkan sinopsis anime dari pengguna ke bahasa Indonesia yang natural, enak dibaca, dan tidak kaku. '
@@ -80,39 +140,12 @@ class Translator {
 			. 'terjemahkan juga catatan sumber, misalnya "(Source: Crunchyroll)" menjadi "(Sumber: Crunchyroll)"; '
 			. 'jangan menambah, mengurangi, atau menilai isi cerita. Balas HANYA dengan hasil terjemahan, tanpa pengantar.';
 
-		$res = wp_remote_post( 'https://api.anthropic.com/v1/messages', array(
-			'timeout' => 60,
-			'headers' => array(
-				'x-api-key'         => $s['claude_key'],
-				'anthropic-version' => '2023-06-01',
-				'content-type'      => 'application/json',
-			),
-			'body' => wp_json_encode( array(
-				'model'      => $s['claude_model'] ? $s['claude_model'] : 'claude-haiku-5-5',
-				'max_tokens' => 2048,
-				'system'     => $system,
-				'messages'   => array( array( 'role' => 'user', 'content' => $text ) ),
-			) ),
-		) );
-		if ( is_wp_error( $res ) ) {
-			self::$last_error = 'Claude: ' . $res->get_error_message();
+		$out = self::claude_request( $system, $text, 2048 );
+		if ( is_wp_error( $out ) ) {
+			self::$last_error = $out->get_error_message();
 			return null;
 		}
-		$code = (int) wp_remote_retrieve_response_code( $res );
-		$body = json_decode( wp_remote_retrieve_body( $res ), true );
-		if ( 200 !== $code || empty( $body['content'][0]['text'] ) ) {
-			$msg = isset( $body['error']['message'] ) ? $body['error']['message'] : 'HTTP ' . $code;
-			self::$last_error = 'Claude: ' . $msg;
-			return null;
-		}
-		$out = '';
-		foreach ( $body['content'] as $block ) {
-			if ( isset( $block['type'], $block['text'] ) && 'text' === $block['type'] ) {
-				$out .= $block['text'];
-			}
-		}
-		$out = trim( $out );
-		return '' !== $out ? $out : null;
+		return $out;
 	}
 
 	private static function google( $text ) {
@@ -297,6 +330,10 @@ class Translator {
 			'engine'       => ( isset( $in['engine'] ) && in_array( $in['engine'], array( 'claude', 'google', 'off' ), true ) ) ? $in['engine'] : 'claude',
 			'claude_key'   => ( '' === $key || false !== strpos( $key, '•' ) ) ? $old['claude_key'] : sanitize_text_field( $key ),
 			'claude_model' => sanitize_text_field( isset( $in['claude_model'] ) && $in['claude_model'] ? $in['claude_model'] : 'claude-haiku-5-5' ),
+			'claude_base'  => ( function () use ( $in ) {
+				$bu = isset( $in['claude_base'] ) ? trim( esc_url_raw( $in['claude_base'], array( 'https' ) ) ) : '';
+				return ( '' === $bu || false !== stripos( $bu, 'api.anthropic.com' ) ) ? '' : untrailingslashit( $bu );
+			} )(),
 			'roles'        => empty( $in['roles'] ) ? 0 : 1,
 			'genres'       => empty( $in['genres'] ) ? 0 : 1,
 			'auto_old'     => empty( $in['auto_old'] ) ? 0 : 1,
@@ -355,7 +392,8 @@ class Translator {
 						<p class="description">Kalau Claude gagal dan Google Translate key tersedia, otomatis pakai Google sebagai cadangan.</p>
 					</td></tr>
 					<tr><th scope="row"><label for="tr-key">Claude API key</label></th><td><input id="tr-key" type="text" class="regular-text" name="claude_key" value="<?php echo esc_attr( $masked ); ?>" placeholder="sk-ant-..." autocomplete="off"><p class="description">Bisa memakai key yang sama dengan plugin GwiGwi Paraphraser. Kosongkan untuk mempertahankan key tersimpan.</p></td></tr>
-					<tr><th scope="row"><label for="tr-model">Model Claude</label></th><td><input id="tr-model" type="text" class="regular-text" name="claude_model" value="<?php echo esc_attr( $s['claude_model'] ); ?>"><p class="description">Default claude-haiku-5-5 (cepat dan murah, cukup untuk terjemahan).</p></td></tr>
+					<tr><th scope="row"><label for="tr-base">Base URL</label></th><td><input id="tr-base" type="url" class="regular-text" name="claude_base" value="<?php echo esc_attr( $s['claude_base'] ); ?>" placeholder="https://api.anthropic.com (kosong = resmi)"><p class="description">Kosongkan untuk API resmi Anthropic. Isi bila memakai router yang mendukung format Anthropic Messages (<code>/v1/messages</code>), mis. <code>https://router.classai.id</code>, sama seperti di GwiGwi Paraphraser. Pakai API key dan nama model dari router tersebut. Berlaku untuk terjemahan sinopsis dan pengenal judul anime di artikel.</p></td></tr>
+					<tr><th scope="row"><label for="tr-model">Model Claude</label></th><td><input id="tr-model" type="text" class="regular-text" name="claude_model" value="<?php echo esc_attr( $s['claude_model'] ); ?>"><p class="description">Default claude-haiku-5-5 (cepat dan murah, cukup untuk terjemahan). Kalau memakai router, tulis nama model sesuai daftar di router itu.</p></td></tr>
 				</table>
 				<h2>Data lain (tanpa API)</h2>
 				<table class="form-table" role="presentation">
