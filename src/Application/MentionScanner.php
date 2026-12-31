@@ -16,6 +16,9 @@ class MentionScanner {
 	const OPT_Q     = 'autonime_mentions';
 	const OPT_STATE = 'autonime_mentions_state';
 	const MAX_Q     = 1500;
+	const OPT_RULES = 'autonime_mentions_rules';
+	/** Naikkan bila same_title() berubah, supaya hasil lama dicek ulang sekali */
+	const RULES     = 2;
 
 	const SEARCH_Q = '
 query ($q: String) {
@@ -279,7 +282,31 @@ query ($q: String) {
 		return preg_match( self::FIRST_REST, $rest ) || ! preg_match( self::SEQUEL_REST, $rest );
 	}
 
+	/** Sekali per versi aturan: judul berpenanda musim yang dicocokkan aturan lama dikembalikan ke "Belum dicek" */
+	private static function requeue_old_matches() {
+		if ( (int) get_option( self::OPT_RULES, 1 ) >= self::RULES ) {
+			return;
+		}
+		$q      = self::queue();
+		$marker = '/\p{N}|[ivx]+$|final|movie/u';
+		foreach ( $q as $n => $e ) {
+			if ( ! in_array( $e['status'], array( 'match', 'exists', 'imported', 'seen' ), true ) ) {
+				continue;
+			}
+			$old = self::norm( preg_replace( '/ \([^()]*\)$/', '', (string) $e['match'] ) );
+			if ( $old === (string) $n || ( ! preg_match( $marker, (string) $n ) && ! preg_match( $marker, $old ) ) ) {
+				continue;
+			}
+			$q[ $n ]['status'] = 'pending';
+			$q[ $n ]['aid']    = 0;
+			$q[ $n ]['match']  = '';
+		}
+		self::save_queue( $q );
+		update_option( self::OPT_RULES, self::RULES, false );
+	}
+
 	public static function resolve( $limit = 8 ) {
+		self::requeue_old_matches();
 		$q = self::queue();
 		$pending = array_filter( $q, function ( $e ) { return 'pending' === $e['status']; } );
 		uasort( $pending, function ( $a, $b ) { return $b['count'] - $a['count']; } );
