@@ -7,10 +7,10 @@ while($y < 20){
 	$y++;
 }
 
-$search        = (isset($_POST['search_anime']))?$_POST['search_anime']:'';
-$filter_season =  (isset($_POST['filter_season']))?$_POST['filter_season']:'';
-$filter_format =  (isset($_POST['filter_format']))?$_POST['filter_format']:'';
-$filter_year =  (isset($_POST['filter_year']))?$_POST['filter_year']:'';
+$search        = isset( $_POST['search_anime'] ) ? sanitize_text_field( wp_unslash( $_POST['search_anime'] ) ) : '';
+$filter_season =  isset( $_POST['filter_season'] ) ? sanitize_text_field( wp_unslash( $_POST['filter_season'] ) ) : '';
+$filter_format =  isset( $_POST['filter_format'] ) ? sanitize_text_field( wp_unslash( $_POST['filter_format'] ) ) : '';
+$filter_year =  isset( $_POST['filter_year'] ) ? sanitize_text_field( wp_unslash( $_POST['filter_year'] ) ) : '';
 
 	$anime_query = array(
 		'post_type'=>(get_option('ani_post_type'))?get_option('ani_post_type'):'anime',
@@ -54,7 +54,7 @@ $filter_year =  (isset($_POST['filter_year']))?$_POST['filter_year']:'';
 		<div class="autonime-filter">
 			<div class="autonime-search">
 				<label for="search">Search</label>
-				<input type="text" name="search_anime" placeholder="search anime..." value="<?=$search?>">
+				<input type="text" name="search_anime" placeholder="search anime..." value="<?=esc_attr( $search )?>">
 			</div>			
 				<div class="fld-filter filtering">
 					<label for="filter_format">Format</label>

@@ -19,6 +19,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Tes
+        run: php tests/cek.php
+
       - name: Baca versi
         id: v
         run: |
@@ -41,7 +44,7 @@ jobs:
         if: steps.v.outputs.new == 'true'
         run: |
           mkdir -p build/autonime
-          rsync -a --exclude '.git' --exclude '.github' --exclude 'build' --exclude 'README.md' --exclude '.gitignore' ./ build/autonime/
+          rsync -a --exclude '.git' --exclude '.github' --exclude 'build' --exclude 'tests' --exclude 'README.md' --exclude '.gitignore' ./ build/autonime/
           cd build && zip -qr ../autonime.zip autonime
 
       - name: Terbitkan rilis

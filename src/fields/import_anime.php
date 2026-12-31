@@ -102,8 +102,9 @@ query ($id: Int) {
 
 
 
+$anime_id = isset( $_GET['id'] ) ? absint( $_GET['id'] ) : 0;
 $variables = [
-    "id" => $_GET['id']             
+    "id" => $anime_id             
 ];
 
 $http = new GuzzleHttp\Client;
@@ -117,7 +118,7 @@ $data = $response->getBody();
 
 $data = json_decode($data)->data;
 
-if($_GET['id'] && $data) :  
+if($anime_id && $data) :  
 
 $media = $data->Media;
 $animeID = $media->id;
@@ -285,7 +286,7 @@ foreach ($links as $l => $link) {
 
 <div class="autonime">
 	<div class="autonime-wrapper wrap">
-		<h1 style="color:<?=$colorImage?>">ID: <?=$_GET['id']?> (<?=$romaji?>)</h1>
+		<h1 style="color:<?=$colorImage?>">ID: <?=$anime_id?> (<?=$romaji?>)</h1>
 		<form action="?page=import_anime&method=import_anime" method="POST">
 			<div class="autonime-singlepage">
 				<div class="autonime-input">
@@ -395,7 +396,7 @@ foreach ($links as $l => $link) {
 			</div>
 			<div style="margin-top:35px"></div>
 			<button type="submit" class="import_data au-btn au-btn-xm button button-primary">Import Data</button>
-			<input type="hidden" name="testID" value="<?=$_GET['id']?>">
+			<input type="hidden" name="testID" value="<?=$anime_id?>">
 			<input type="hidden" name="animeID" value="<?=$animeID?>">
 			<textarea style="display: none" name="animeLink"><?=json_encode($trueLinks)?></textarea>
 			<input class="import_data_nonce" type="hidden" data-nonce="<?=wp_create_nonce("_token");?>"/>

@@ -22,22 +22,24 @@ while($y < 20){
 	$years[(date('Y')+1)-$y]=(date('Y')+1)-$y;
 	$y++;
 }
-$search        = ($_POST['search_anime'])?$_POST['search_anime']:'';
-$filter_season =  ($_POST['filter_season'])?$_POST['filter_season']:'';
-$filter_format =  ($_POST['filter_format'])?$_POST['filter_format']:'';
-$filter_year =  ($_POST['filter_year'])?$_POST['filter_year']:'';
+$search        = isset( $_POST['search_anime'] ) ? sanitize_text_field( wp_unslash( $_POST['search_anime'] ) ) : '';
+$filter_season = isset( $_POST['filter_season'] ) ? sanitize_text_field( wp_unslash( $_POST['filter_season'] ) ) : '';
+$filter_format = isset( $_POST['filter_format'] ) ? sanitize_text_field( wp_unslash( $_POST['filter_format'] ) ) : '';
+$filter_year   = isset( $_POST['filter_year'] ) ? absint( $_POST['filter_year'] ) : 0;
+$method        = isset( $_GET['method'] ) ? sanitize_key( $_GET['method'] ) : '';
+$additional    = '';
 
 $data ='';
 
-if($_GET['method'] && $_GET['method'] == 'import_anime'){
+if ( 'import_anime' === $method ) {
 $variables = [];
-	if($filter_format && $filter_format <> '-'){		
+	if ( isset( $formats[ $filter_format ] ) ) {		
 		$additional .= ',format:'.$filter_format; 		
 	}
-	if($filter_season && $filter_season <> '-'){
+	if ( isset( $seasons[ $filter_season ] ) ) {
 		$additional .= ',season:'.$filter_season; 		
 	}
-	if($filter_year && $filter_year <> '-'){
+	if ( $filter_year ) {
 		$additional .= ',seasonYear:'.$filter_year; 		
 	}
 	$query = '
@@ -94,7 +96,7 @@ $data = json_decode($data)->data;
 		<div class="autonime-filter">
 			<div class="autonime-search">
 				<label for="search">Search</label>
-				<input type="text" name="search_anime" placeholder="search anime..." value="<?=$search?>">
+				<input type="text" name="search_anime" placeholder="search anime..." value="<?=esc_attr( $search )?>">
 			</div>			
 				<div class="fld-filter filtering">
 					<label for="filter_format">Format</label>
@@ -131,7 +133,7 @@ $data = json_decode($data)->data;
 	</form> <!-- end form -->
 	<div class="autonime-pagination">
 		<div class="autonime-pagination-wrapper">
-			<?php if($data->Page->media) :  
+			<?php if ( ! empty( $data->Page->media ) ) :  
 				foreach($data->Page->media as $key => $media) : 
 					$id = $media->id;	
 					$title = $media->title->romaji;	

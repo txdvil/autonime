@@ -255,7 +255,12 @@ query ($q: String) {
 		return array_values( array_unique( array_filter( $v ) ) );
 	}
 
-	/** Cocok kalau sama persis, atau satu diawali yang lain dengan panjang ≥ 85% */
+	/** Sisa judul (sudah dinormalisasi) yang menandai musim/bagian lain: "2", "ii", "s3", "season2", "part2", "2ndseason", "第2期" */
+	const SEQUEL_REST = '/\p{N}|^[ivx]+$|^(the)?final|^movie/u';
+	/** Musim pertama sama dengan judul tanpa nomor */
+	const FIRST_REST  = '/^(s|season|part|cour)?0?1$|^1stseason$/';
+
+	/** Cocok kalau sama persis, atau satu diawali yang lain dengan panjang ≥ 85% dan sisanya bukan penanda musim lain */
 	private static function same_title( $a, $b ) {
 		if ( '' === $a || '' === $b ) {
 			return false;
@@ -267,7 +272,11 @@ query ($q: String) {
 		$lb = strlen( $b );
 		$short = $la < $lb ? $a : $b;
 		$long  = $la < $lb ? $b : $a;
-		return strlen( $short ) >= 10 && 0 === strpos( $long, $short ) && strlen( $short ) / strlen( $long ) >= 0.85;
+		if ( strlen( $short ) < 10 || 0 !== strpos( $long, $short ) || strlen( $short ) / strlen( $long ) < 0.85 ) {
+			return false;
+		}
+		$rest = substr( $long, strlen( $short ) );
+		return preg_match( self::FIRST_REST, $rest ) || ! preg_match( self::SEQUEL_REST, $rest );
 	}
 
 	public static function resolve( $limit = 8 ) {
